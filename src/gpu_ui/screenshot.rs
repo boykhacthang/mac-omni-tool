@@ -1,14 +1,14 @@
 use crate::events::{AppUserEvent, MAX_SCREENSHOT_SLOTS};
 use crate::gpu_ui::{danger_button, palette, primary_button, secondary_button};
 use crate::i18n::tr;
-use crate::macos_window::encode_rgba8_to_png;
+use crate::macos_window::{draw_text_rgba8, encode_rgba8_to_png};
 use egui::{
-    Color32, ColorImage, FontId, Key, Margin, Pos2, Rect, Rounding, Sense, Stroke,
+    Color32, ColorImage, CursorIcon, FontId, Key, Margin, Pos2, Rect, Rounding, Sense, Stroke,
     TextureHandle, TextureOptions, Vec2,
 };
 use egui_winit::winit::event_loop::EventLoopProxy;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AnnotationTool {
     Select,
     Rect,
@@ -68,9 +68,18 @@ enum ResizeHandle {
 
 #[derive(Clone, Copy)]
 enum DragAction {
-    CreateNew(Pos2),
+    CreateNew {
+        anchor: Pos2,
+        previous: Option<Rect>,
+    },
     MoveSelection(Vec2),
     Resize { handle: ResizeHandle, initial: Rect },
+    MoveText {
+        idx: usize,
+        offset: Vec2,
+        start_pos: Pos2,
+        moved: bool,
+    },
 }
 
 pub struct ScreenshotSlotUi {
@@ -94,6 +103,9 @@ pub struct ScreenshotSlotUi {
     drag_action: Option<DragAction>,
     pub text_input_pos: Option<Pos2>,
     pub text_input_buf: String,
+    pub text_input_just_opened: bool,
+    pub editing_text_idx: Option<usize>,
+    pub selected_text_idx: Option<usize>,
     pub toolbar_size: Vec2,
     pub last_toolbar_rect: Option<Rect>,
 }
@@ -114,14 +126,17 @@ impl ScreenshotSlotUi {
             fullscreen_picker_mode: false,
             tool: AnnotationTool::Rect,
             stroke_color: Color32::from_rgb(239, 68, 68),
-            stroke_width: 3.5,
+            stroke_width: 4.0,
             annotations: Vec::new(),
             active_annotation: None,
             active_annotation_anchor: None,
             drag_action: None,
             text_input_pos: None,
             text_input_buf: String::new(),
-            toolbar_size: egui::vec2(760.0, 42.0),
+            text_input_just_opened: false,
+            editing_text_idx: None,
+            selected_text_idx: None,
+            toolbar_size: egui::vec2(820.0, 42.0),
             last_toolbar_rect: None,
         }
     }
@@ -164,7 +179,135 @@ impl ScreenshotSlotUi {
         self.drag_action = None;
         self.text_input_pos = None;
         self.text_input_buf.clear();
+        self.text_input_just_opened = false;
+        self.editing_text_idx = None;
+        self.selected_text_idx = None;
         self.tool = AnnotationTool::Rect;
+    }
+
+    fn text_annotation_rect(&self, ctx: &egui::Context, pos: Pos2, text: &str, size: f32) -> Rect {
+        ctx.fonts(|f| {
+            let font = FontId::proportional(size);
+            let mut max_w = 0.0_f32;
+            let mut line_count = 0usize;
+            for line in text.split('\n') {
+                line_count += 1;
+                let g = f.layout_no_wrap(line.to_string(), font.clone(), Color32::WHITE);
+                max_w = max_w.max(g.size().x);
+            }
+            let row_h = f.row_height(&font);
+            let total_h = (line_count.max(1) as f32) * row_h;
+            Rect::from_min_size(pos, egui::vec2(max_w.max(24.0), total_h.max(size * 1.25)))
+                .expand(6.0)
+        })
+    }
+
+    fn hit_test_text_annotation(&self, ctx: &egui::Context, pointer: Pos2) -> Option<usize> {
+        for (idx, item) in self.annotations.iter().enumerate().rev() {
+            if let AnnotationItem::Text {
+                pos, text, size, ..
+            } = item
+            {
+                if self
+                    .text_annotation_rect(ctx, *pos, text, *size)
+                    .contains(pointer)
+                {
+                    return Some(idx);
+                }
+            }
+        }
+        None
+    }
+
+    /// Open an already-inserted text annotation in the floating editor popover.
+    pub fn open_text_for_editing(&mut self, idx: usize) -> bool {
+        let Some(AnnotationItem::Text {
+            pos,
+            text,
+            color,
+            size,
+        }) = self.annotations.get(idx).cloned()
+        else {
+            return false;
+        };
+        self.editing_text_idx = Some(idx);
+        self.selected_text_idx = None;
+        self.text_input_pos = Some(pos);
+        self.text_input_buf = text;
+        self.text_input_just_opened = true;
+        self.stroke_color = color;
+        self.stroke_width = (size / 5.0).clamp(2.5, 6.5);
+        true
+    }
+
+    /// Commit any open text annotation popover (insert new or update edited in place) and close it.
+    pub fn commit_active_text_input(&mut self) -> bool {
+        let Some(tpos) = self.text_input_pos.take() else {
+            return false;
+        };
+        let edit_idx = self.editing_text_idx.take();
+        self.text_input_just_opened = false;
+        let txt = self.text_input_buf.trim().to_string();
+        self.text_input_buf.clear();
+        let new_size = (self.stroke_width * 5.0).clamp(14.0, 36.0);
+        if let Some(idx) = edit_idx {
+            if idx < self.annotations.len() {
+                if txt.is_empty() {
+                    self.annotations.remove(idx);
+                } else {
+                    self.annotations[idx] = AnnotationItem::Text {
+                        pos: tpos,
+                        text: txt,
+                        color: self.stroke_color,
+                        size: new_size,
+                    };
+                }
+            }
+        } else if !txt.is_empty() {
+            self.annotations.push(AnnotationItem::Text {
+                pos: tpos,
+                text: txt,
+                color: self.stroke_color,
+                size: new_size,
+            });
+        }
+        true
+    }
+
+    /// Cancel and discard any open text annotation popover without modifying `self.annotations`.
+    pub fn cancel_active_text_input(&mut self) -> bool {
+        if self.text_input_pos.take().is_some() {
+            self.editing_text_idx = None;
+            self.text_input_just_opened = false;
+            self.text_input_buf.clear();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Delete the text annotation currently open for editing and close the popover.
+    pub fn delete_editing_text(&mut self) -> bool {
+        let edit_idx = self.editing_text_idx.take();
+        self.text_input_pos = None;
+        self.text_input_just_opened = false;
+        self.text_input_buf.clear();
+        if let Some(idx) = edit_idx {
+            if idx < self.annotations.len() {
+                self.annotations.remove(idx);
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Switch the active annotation tool, committing any open text input so the canvas is never locked.
+    pub fn select_tool(&mut self, tool: AnnotationTool) {
+        self.commit_active_text_input();
+        if tool != AnnotationTool::Select {
+            self.selected_text_idx = None;
+        }
+        self.tool = tool;
     }
 
     /// Release all GPU textures and CPU RGBA/PNG buffers immediately when hidden.
@@ -176,33 +319,56 @@ impl ScreenshotSlotUi {
     }
 
     pub fn render(&mut self, ctx: &egui::Context, proxy: &EventLoopProxy<AppUserEvent>) {
-        // Keyboard shortcuts: Escape to close, Enter / Cmd+C to copy, Cmd+Z to undo
+        // Keyboard shortcuts: Escape cancels active text input first, else closes overlay;
+        // Enter / Cmd+C copies, Cmd+S / Cmd+Shift+S saves, Cmd+Z undoes (when not editing text).
         let mut trigger_copy = false;
         let mut trigger_save = false;
         let mut trigger_save_as = false;
+        let mut cancel_text_only = false;
+        let mut close_overlay = false;
+        let text_open = self.text_input_pos.is_some();
         ctx.input(|i| {
-            if i.key_pressed(Key::Escape)
-                || (i.modifiers.command && (i.key_pressed(Key::W) || i.key_pressed(Key::Q)))
-            {
-                if self.text_input_pos.is_some() {
-                    self.text_input_pos = None;
-                    self.text_input_buf.clear();
+            if i.modifiers.command && (i.key_pressed(Key::W) || i.key_pressed(Key::Q)) {
+                close_overlay = true;
+            } else if i.key_pressed(Key::Escape) {
+                if text_open {
+                    cancel_text_only = true;
                 } else {
-                    let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+                    close_overlay = true;
                 }
-            } else if i.key_pressed(Key::Enter) && self.text_input_pos.is_none() && self.selection.is_some() {
-                trigger_copy = true;
-            } else if i.modifiers.command && i.key_pressed(Key::C) && self.selection.is_some() {
-                trigger_copy = true;
-            } else if i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::S) && self.selection.is_some() {
-                trigger_save_as = true;
-            } else if i.modifiers.command && i.key_pressed(Key::S) && self.selection.is_some() {
-                trigger_save = true;
-            } else if i.modifiers.command && i.key_pressed(Key::Z) {
-                self.annotations.pop();
+            } else if !text_open {
+                if (i.key_pressed(Key::Enter) || (i.modifiers.command && i.key_pressed(Key::C)))
+                    && self.selection.is_some()
+                {
+                    trigger_copy = true;
+                } else if i.modifiers.command
+                    && i.modifiers.shift
+                    && i.key_pressed(Key::S)
+                    && self.selection.is_some()
+                {
+                    trigger_save_as = true;
+                } else if i.modifiers.command && i.key_pressed(Key::S) && self.selection.is_some() {
+                    trigger_save = true;
+                } else if i.modifiers.command && i.key_pressed(Key::Z) {
+                    self.selected_text_idx = None;
+                    self.annotations.pop();
+                } else if i.key_pressed(Key::Backspace) || i.key_pressed(Key::Delete) {
+                    if let Some(idx) = self.selected_text_idx.take() {
+                        if idx < self.annotations.len() {
+                            self.annotations.remove(idx);
+                        }
+                    }
+                }
             }
         });
 
+        if cancel_text_only {
+            self.cancel_active_text_input();
+        }
+        if close_overlay {
+            let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+            return;
+        }
         if trigger_copy {
             self.export_and_finish(true, false, proxy);
             return;
@@ -226,82 +392,548 @@ impl ScreenshotSlotUi {
             ));
         }
 
+        let screen_rect = ctx.screen_rect();
+        if screen_rect.width() > 10.0 && screen_rect.height() > 10.0 {
+            self.logical_w = screen_rect.width();
+            self.logical_h = screen_rect.height();
+        }
+
+        let is_dragging_canvas = self.drag_action.is_some() || self.active_annotation.is_some();
+        if is_dragging_canvas {
+            self.last_toolbar_rect = None;
+        }
+
+        // 1. Floating Text Input Popover (Foreground Area — rendered before canvas pointer pass)
+        let mut text_area_rect: Option<Rect> = None;
+        let mut text_ui_interacted = false;
+        if let Some(tpos) = self.text_input_pos {
+            let mut commit_text = false;
+            let mut cancel_text = false;
+            let mut delete_text = false;
+            let is_editing_existing = self.editing_text_idx.is_some();
+            let max_w = if is_editing_existing { 334.0 } else { 296.0 };
+            let pop_x = tpos.x.clamp(
+                screen_rect.left() + 8.0,
+                (screen_rect.right() - max_w).max(screen_rect.left() + 8.0),
+            );
+            let pop_y = tpos.y.clamp(
+                screen_rect.top() + 8.0,
+                (screen_rect.bottom() - 52.0).max(screen_rect.top() + 8.0),
+            );
+            let area_resp = egui::Area::new(egui::Id::new(("screenshot_text_input", self.slot_idx)))
+                .fixed_pos(egui::pos2(pop_x, pop_y))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    egui::Frame::none()
+                        .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 245))
+                        .stroke(Stroke::new(1.5_f32, self.stroke_color))
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(Margin::same(8.0))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let resp = ui
+                                    .scope(|ui| {
+                                        let v = ui.visuals_mut();
+                                        v.extreme_bg_color = Color32::from_rgb(30, 41, 59);
+                                        v.widgets.inactive.bg_stroke =
+                                            Stroke::new(1.0_f32, Color32::from_rgb(71, 85, 105));
+                                        v.selection.stroke =
+                                            Stroke::new(1.5_f32, self.stroke_color);
+                                        ui.add_sized(
+                                            [200.0, 26.0],
+                                            egui::TextEdit::singleline(&mut self.text_input_buf)
+                                                .text_color(self.stroke_color)
+                                                .hint_text(
+                                                    egui::RichText::new(tr(
+                                                        "Type annotation...",
+                                                        "Nhập chữ chú thích...",
+                                                    ))
+                                                    .color(Color32::from_rgb(148, 163, 184)),
+                                                ),
+                                        )
+                                    })
+                                    .inner;
+                                if self.text_input_just_opened {
+                                    resp.request_focus();
+                                    self.text_input_just_opened = false;
+                                }
+                                if resp.changed() || resp.has_focus() || resp.hovered() {
+                                    text_ui_interacted = true;
+                                }
+                                if ui.input(|i| i.key_pressed(Key::Enter)) {
+                                    commit_text = true;
+                                }
+                                let ok_btn = primary_button(ui, "OK");
+                                if ok_btn.hovered() || ok_btn.clicked() {
+                                    text_ui_interacted = true;
+                                }
+                                if ok_btn.clicked() {
+                                    commit_text = true;
+                                }
+                                let x_btn = secondary_button(ui, "✕");
+                                if x_btn.hovered() || x_btn.clicked() {
+                                    text_ui_interacted = true;
+                                }
+                                if x_btn.clicked() {
+                                    cancel_text = true;
+                                }
+                                if is_editing_existing {
+                                    let del_btn = danger_button(ui, "🗑")
+                                        .on_hover_text(tr("Delete text", "Xóa chữ"));
+                                    if del_btn.hovered() || del_btn.clicked() {
+                                        text_ui_interacted = true;
+                                    }
+                                    if del_btn.clicked() {
+                                        delete_text = true;
+                                    }
+                                }
+                            });
+                        });
+                });
+            text_area_rect = Some(area_resp.response.rect);
+            if area_resp.response.hovered() || area_resp.response.contains_pointer() {
+                text_ui_interacted = true;
+            }
+            if delete_text {
+                self.delete_editing_text();
+                ctx.request_repaint();
+            } else if commit_text {
+                self.commit_active_text_input();
+                ctx.request_repaint();
+            } else if cancel_text {
+                self.cancel_active_text_input();
+                ctx.request_repaint();
+            }
+        }
+
+        // 2. Floating Annotation & Export Toolbar (Foreground Area — rendered before canvas pointer pass)
+        let mut toolbar_area_rect: Option<Rect> = None;
+        let mut toolbar_interacted = false;
+        let mut do_copy = false;
+        let mut do_save = false;
+        let mut do_save_as = false;
+        let mut do_cancel = false;
+        if !is_dragging_canvas {
+            if let Some(tb_rect) = self.compute_toolbar_rect(screen_rect) {
+                let was_hidden = self.last_toolbar_rect.is_none();
+                let area_resp = egui::Area::new(egui::Id::new(("screenshot_toolbar", self.slot_idx)))
+                    .fixed_pos(tb_rect.min)
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        let p = palette();
+                        egui::Frame::none()
+                            .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 245))
+                            .stroke(Stroke::new(1.0_f32, p.border))
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(Margin::symmetric(10.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.x = 5.0;
+                                ui.spacing_mut().button_padding = egui::vec2(8.0, 5.0);
+                                ui.horizontal(|ui| {
+                                    let tools = [
+                                        (
+                                            AnnotationTool::Rect,
+                                            "▭",
+                                            tr(
+                                                "Rectangle (drag inside region)",
+                                                "Vẽ khung chữ nhật (kéo trong vùng chọn)",
+                                            ),
+                                        ),
+                                        (
+                                            AnnotationTool::Arrow,
+                                            "↗",
+                                            tr("Arrow", "Vẽ mũi tên"),
+                                        ),
+                                        (
+                                            AnnotationTool::Line,
+                                            "╱",
+                                            tr("Line", "Vẽ đường thẳng"),
+                                        ),
+                                        (
+                                            AnnotationTool::Pen,
+                                            "✎",
+                                            tr("Freehand Pen", "Vẽ tự do (Bút)"),
+                                        ),
+                                        (
+                                            AnnotationTool::Text,
+                                            "T",
+                                            tr(
+                                                "Insert or edit Text (click existing text to edit)",
+                                                "Chèn hoặc sửa chữ (nhấp vào chữ cũ để sửa)",
+                                            ),
+                                        ),
+                                        (
+                                            AnnotationTool::Mosaic,
+                                            "▦",
+                                            tr(
+                                                "Mosaic / Blur sensitive info",
+                                                "Làm mờ / che thông tin (Mosaic)",
+                                            ),
+                                        ),
+                                        (
+                                            AnnotationTool::Select,
+                                            "✥",
+                                            tr(
+                                                "Select & move text or region (double-click text to edit, Backspace to delete)",
+                                                "Chọn & di chuyển chữ hoặc vùng (nhấp đúp chữ để sửa, Backspace để xóa)",
+                                            ),
+                                        ),
+                                    ];
+                                    for (t, icon, tip) in tools {
+                                        let active = self.tool == t;
+                                        let btn = if active {
+                                            primary_button(ui, icon)
+                                        } else {
+                                            secondary_button(ui, icon)
+                                        }
+                                        .on_hover_text(tip);
+                                        if btn.hovered() || btn.clicked() {
+                                            toolbar_interacted = true;
+                                        }
+                                        if btn.clicked() {
+                                            self.select_tool(t);
+                                        }
+                                    }
+
+                                    ui.separator();
+
+                                    // Color swatches
+                                    let colors = [
+                                        (
+                                            Color32::from_rgb(239, 68, 68),
+                                            tr("Red", "Đỏ"),
+                                        ),
+                                        (
+                                            Color32::from_rgb(245, 158, 11),
+                                            tr("Amber", "Vàng cam"),
+                                        ),
+                                        (
+                                            Color32::from_rgb(34, 197, 94),
+                                            tr("Green", "Xanh lá"),
+                                        ),
+                                        (
+                                            Color32::from_rgb(59, 130, 246),
+                                            tr("Blue", "Xanh dương"),
+                                        ),
+                                        (
+                                            Color32::from_rgb(168, 85, 247),
+                                            tr("Purple", "Tím"),
+                                        ),
+                                        (Color32::WHITE, tr("White", "Trắng")),
+                                    ];
+                                    for (col, tip) in colors {
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(18.0, 18.0),
+                                            Sense::click(),
+                                        );
+                                        ui.painter().circle_filled(rect.center(), 7.5, col);
+                                        if self.stroke_color == col {
+                                            ui.painter().circle_stroke(
+                                                rect.center(),
+                                                8.5,
+                                                Stroke::new(2.0_f32, Color32::WHITE),
+                                            );
+                                        }
+                                        let resp = resp.on_hover_text(tip);
+                                        if resp.hovered() || resp.clicked() {
+                                            toolbar_interacted = true;
+                                        }
+                                        if resp.clicked() {
+                                            self.stroke_color = col;
+                                            if let Some(idx) = self.selected_text_idx {
+                                                if let Some(AnnotationItem::Text { color, .. }) =
+                                                    self.annotations.get_mut(idx)
+                                                {
+                                                    *color = col;
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ui.separator();
+
+                                    // Stroke thickness / Text size dots
+                                    let sizes = [
+                                        (
+                                            2.5_f32,
+                                            3.0_f32,
+                                            tr(
+                                                "Thin stroke / Small text",
+                                                "Nét mảnh / Chữ nhỏ",
+                                            ),
+                                        ),
+                                        (
+                                            4.0_f32,
+                                            4.5_f32,
+                                            tr(
+                                                "Medium stroke / Medium text",
+                                                "Nét vừa / Chữ vừa",
+                                            ),
+                                        ),
+                                        (
+                                            6.5_f32,
+                                            6.2_f32,
+                                            tr(
+                                                "Thick stroke / Large text",
+                                                "Nét đậm / Chữ lớn",
+                                            ),
+                                        ),
+                                    ];
+                                    for (w_val, dot_r, tip) in sizes {
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(18.0, 18.0),
+                                            Sense::click(),
+                                        );
+                                        let active = (self.stroke_width - w_val).abs() < 0.7;
+                                        ui.painter().circle_filled(
+                                            rect.center(),
+                                            dot_r,
+                                            if active {
+                                                Color32::WHITE
+                                            } else {
+                                                Color32::from_rgb(148, 163, 184)
+                                            },
+                                        );
+                                        if active {
+                                            ui.painter().circle_stroke(
+                                                rect.center(),
+                                                8.2,
+                                                Stroke::new(1.5_f32, Color32::from_rgb(59, 130, 246)),
+                                            );
+                                        }
+                                        let resp = resp.on_hover_text(tip);
+                                        if resp.hovered() || resp.clicked() {
+                                            toolbar_interacted = true;
+                                        }
+                                        if resp.clicked() {
+                                            self.stroke_width = w_val;
+                                            if let Some(idx) = self.selected_text_idx {
+                                                if let Some(AnnotationItem::Text { size, .. }) =
+                                                    self.annotations.get_mut(idx)
+                                                {
+                                                    *size = (w_val * 5.0).clamp(14.0, 36.0);
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    ui.separator();
+
+                                    // Undo & Fullscreen
+                                    let undo_btn = secondary_button(ui, "↶").on_hover_text(tr(
+                                        "Undo last annotation (Cmd+Z)",
+                                        "Hoàn tác nét vừa vẽ (Cmd+Z)",
+                                    ));
+                                    if undo_btn.hovered() || undo_btn.clicked() {
+                                        toolbar_interacted = true;
+                                    }
+                                    if undo_btn.clicked() && !self.cancel_active_text_input() {
+                                        self.selected_text_idx = None;
+                                        self.annotations.pop();
+                                    }
+
+                                    let full_btn =
+                                        secondary_button(ui, tr("⛶ Full", "⛶ Toàn màn"))
+                                            .on_hover_text(tr(
+                                                "Select entire display",
+                                                "Chọn toàn bộ màn hình",
+                                            ));
+                                    if full_btn.hovered() || full_btn.clicked() {
+                                        toolbar_interacted = true;
+                                    }
+                                    if full_btn.clicked() {
+                                        self.commit_active_text_input();
+                                        self.selection = Some(Rect::from_min_size(
+                                            Pos2::ZERO,
+                                            egui::vec2(self.logical_w, self.logical_h),
+                                        ));
+                                    }
+
+                                    ui.separator();
+
+                                    // Save PNG, Copy, Cancel
+                                    let alt_held = ctx.input(|i| i.modifiers.alt);
+                                    let cfg = core_input::get_input_config();
+                                    let save_tip = if cfg.screenshot_ask_where_to_save {
+                                        tr(
+                                            "Save PNG (Cmd+S) • Open dialog to choose location and name",
+                                            "Lưu ảnh PNG (Cmd+S) • Mở hộp thoại chọn vị trí lưu và đặt tên",
+                                        )
+                                        .to_string()
+                                    } else {
+                                        format!(
+                                            "{} {} (Cmd+S) • {}",
+                                            tr("Save to", "Lưu vào"),
+                                            cfg.screenshot_save_directory,
+                                            tr(
+                                                "Hold Option or Cmd+Shift+S to choose folder",
+                                                "Giữ Option hoặc Cmd+Shift+S để chọn vị trí",
+                                            ),
+                                        )
+                                    };
+                                    let save_btn = secondary_button(ui, tr("💾 Save", "💾 Lưu PNG"))
+                                        .on_hover_text(save_tip);
+                                    if save_btn.hovered() || save_btn.clicked() {
+                                        toolbar_interacted = true;
+                                    }
+                                    if save_btn.clicked() {
+                                        if alt_held {
+                                            do_save_as = true;
+                                        } else {
+                                            do_save = true;
+                                        }
+                                    }
+                                    let copy_btn = primary_button(ui, tr("📋 Copy ↵", "📋 Copy ↵"))
+                                        .on_hover_text(tr(
+                                            "Copy to Clipboard and close overlay (Enter / Cmd+C)",
+                                            "Copy vào Clipboard và đóng overlay (Enter / Cmd+C)",
+                                        ));
+                                    if copy_btn.hovered() || copy_btn.clicked() {
+                                        toolbar_interacted = true;
+                                    }
+                                    if copy_btn.clicked() {
+                                        do_copy = true;
+                                    }
+                                    let esc_btn = danger_button(ui, "✕ Esc").on_hover_text(tr(
+                                        "Close (Esc / Cmd+W) • Press Esc 3 times or Ctrl+Shift+Esc for emergency quit",
+                                        "Đóng (Esc / Cmd+W) • Nhấn Esc 3 lần hoặc Ctrl+Shift+Esc để tắt app khẩn cấp",
+                                    ));
+                                    if esc_btn.hovered() || esc_btn.clicked() {
+                                        toolbar_interacted = true;
+                                    }
+                                    if esc_btn.clicked() {
+                                        do_cancel = true;
+                                    }
+                                });
+                            });
+                    });
+
+                let actual_rect = area_resp.response.rect;
+                toolbar_area_rect = Some(actual_rect);
+                if area_resp.response.hovered() || area_resp.response.contains_pointer() {
+                    toolbar_interacted = true;
+                }
+                if actual_rect.width() > 100.0 && actual_rect.height() > 20.0 {
+                    let size_changed = (self.toolbar_size - actual_rect.size()).length_sq() > 1.0;
+                    self.toolbar_size = actual_rect.size();
+                    self.last_toolbar_rect = Some(actual_rect);
+                    if was_hidden || size_changed {
+                        ctx.request_repaint();
+                    }
+                } else if was_hidden {
+                    ctx.request_repaint();
+                }
+            }
+        }
+
+        if do_copy {
+            self.export_and_finish(true, false, proxy);
+            return;
+        }
+        if do_save_as {
+            self.export_and_finish(false, true, proxy);
+            return;
+        }
+        if do_save {
+            self.export_and_finish(false, false, proxy);
+            return;
+        }
+        if do_cancel {
+            let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+            return;
+        }
+
+        // 3. Fullscreen Canvas Panel (drawn behind Foreground Areas)
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(Color32::BLACK))
             .show(ctx, |ui| {
-                let screen_rect = ui.max_rect();
-                if screen_rect.width() > 10.0 && screen_rect.height() > 10.0 {
-                    self.logical_w = screen_rect.width();
-                    self.logical_h = screen_rect.height();
+                let panel_rect = ui.max_rect();
+                if panel_rect.width() > 10.0 && panel_rect.height() > 10.0 {
+                    self.logical_w = panel_rect.width();
+                    self.logical_h = panel_rect.height();
                 }
 
-                // 1. Draw full-screen captured desktop image
+                // Draw full-screen captured desktop image
                 if let Some(tex) = &self.bg_texture {
                     ui.painter().image(
                         tex.id(),
-                        screen_rect,
+                        panel_rect,
                         Rect::from_min_max(Pos2::ZERO, egui::pos2(1.0, 1.0)),
                         Color32::WHITE,
                     );
                 }
 
-                // 2. Canvas pointer interaction:
-                // While dragging a region or drawing an annotation, the toolbar is hidden and
-                // `in_toolbar` is strictly false so mouse-move and mouse-release events are NEVER swallowed.
-                let is_dragging_canvas =
-                    self.drag_action.is_some() || self.active_annotation.is_some();
-                if is_dragging_canvas {
-                    self.last_toolbar_rect = None;
-                }
-                let toolbar_rect = self.compute_toolbar_rect(screen_rect);
+                // Canvas pointer interaction:
+                // While dragging a region or drawing an annotation, `in_ui_overlay` is strictly false
+                // so mouse-move and mouse-release events are NEVER swallowed.
                 let pointer_pos =
                     ctx.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()));
-                let in_toolbar = !is_dragging_canvas
-                    && (pointer_pos
-                        .map(|pt| {
-                            toolbar_rect.map_or(false, |tr| tr.expand(3.0).contains(pt))
-                                || self
-                                    .last_toolbar_rect
-                                    .map_or(false, |lr| lr.expand(3.0).contains(pt))
-                        })
-                        .unwrap_or(false)
-                        || self.text_input_pos.is_some());
+                let in_ui_overlay = !is_dragging_canvas
+                    && (toolbar_interacted
+                        || text_ui_interacted
+                        || pointer_pos
+                            .is_some_and(|pt| {
+                                toolbar_area_rect.is_some_and(|tr| tr.expand(4.0).contains(pt))
+                                    || text_area_rect
+                                        .is_some_and(|tr| tr.expand(4.0).contains(pt))
+                                    || self
+                                        .last_toolbar_rect
+                                        .is_some_and(|lr| lr.expand(4.0).contains(pt))
+                            }));
 
-                if !in_toolbar {
-                    self.handle_canvas_pointer(ctx, screen_rect, proxy);
+                if self.text_input_pos.is_some() {
+                    if !in_ui_overlay && ctx.input(|i| i.pointer.primary_pressed()) {
+                        self.commit_active_text_input();
+                        if self.tool == AnnotationTool::Text {
+                            if let (Some(sel), Some(pos)) = (self.selection, pointer_pos) {
+                                if let Some(hit_idx) = self.hit_test_text_annotation(ctx, pos) {
+                                    self.open_text_for_editing(hit_idx);
+                                } else if sel.contains(pos) {
+                                    self.editing_text_idx = None;
+                                    self.text_input_pos = Some(pos);
+                                    self.text_input_buf.clear();
+                                    self.text_input_just_opened = true;
+                                }
+                            }
+                        }
+                        ctx.request_repaint();
+                    }
+                } else if !in_ui_overlay {
+                    self.handle_canvas_pointer(ctx, panel_rect, proxy);
+                    self.update_canvas_cursor(ctx, pointer_pos);
                 }
 
-                // 3. Draw dark dimming mask outside selection
+                // Draw dark dimming mask outside selection
                 let dim_color = Color32::from_rgba_unmultiplied(2, 6, 23, 145);
                 if let Some(sel) = self.selection {
-                    let s = sel.intersect(screen_rect);
+                    let s = sel.intersect(panel_rect);
                     // Top strip
-                    if s.min.y > screen_rect.min.y {
+                    if s.min.y > panel_rect.min.y {
                         ui.painter().rect_filled(
                             Rect::from_min_max(
-                                screen_rect.min,
-                                egui::pos2(screen_rect.max.x, s.min.y),
+                                panel_rect.min,
+                                egui::pos2(panel_rect.max.x, s.min.y),
                             ),
                             Rounding::ZERO,
                             dim_color,
                         );
                     }
                     // Bottom strip
-                    if s.max.y < screen_rect.max.y {
+                    if s.max.y < panel_rect.max.y {
                         ui.painter().rect_filled(
                             Rect::from_min_max(
-                                egui::pos2(screen_rect.min.x, s.max.y),
-                                screen_rect.max,
+                                egui::pos2(panel_rect.min.x, s.max.y),
+                                panel_rect.max,
                             ),
                             Rounding::ZERO,
                             dim_color,
                         );
                     }
                     // Left strip
-                    if s.min.x > screen_rect.min.x {
+                    if s.min.x > panel_rect.min.x {
                         ui.painter().rect_filled(
                             Rect::from_min_max(
-                                egui::pos2(screen_rect.min.x, s.min.y),
+                                egui::pos2(panel_rect.min.x, s.min.y),
                                 egui::pos2(s.min.x, s.max.y),
                             ),
                             Rounding::ZERO,
@@ -309,11 +941,11 @@ impl ScreenshotSlotUi {
                         );
                     }
                     // Right strip
-                    if s.max.x < screen_rect.max.x {
+                    if s.max.x < panel_rect.max.x {
                         ui.painter().rect_filled(
                             Rect::from_min_max(
                                 egui::pos2(s.max.x, s.min.y),
-                                egui::pos2(screen_rect.max.x, s.max.y),
+                                egui::pos2(panel_rect.max.x, s.max.y),
                             ),
                             Rounding::ZERO,
                             dim_color,
@@ -321,8 +953,8 @@ impl ScreenshotSlotUi {
                     }
                 } else {
                     ui.painter()
-                        .rect_filled(screen_rect, Rounding::ZERO, dim_color);
-                    // Only show a compact top badge in fullscreen display-picker mode (no intrusive center banner during region selection)
+                        .rect_filled(panel_rect, Rounding::ZERO, dim_color);
+                    // Only show a compact top badge in fullscreen display-picker mode
                     if self.fullscreen_picker_mode {
                         let hint = format!(
                             "🖥 {} — {}",
@@ -332,7 +964,7 @@ impl ScreenshotSlotUi {
                                 "Nhấp chuột để chọn Toàn màn hình (Esc để hủy)"
                             )
                         );
-                        let top_center = egui::pos2(screen_rect.center().x, screen_rect.top() + 28.0);
+                        let top_center = egui::pos2(panel_rect.center().x, panel_rect.top() + 28.0);
                         let pill_rect =
                             Rect::from_center_size(top_center, egui::vec2(420.0, 32.0));
                         ui.painter().rect_filled(
@@ -350,15 +982,51 @@ impl ScreenshotSlotUi {
                     }
                 }
 
-                // 4. Draw committed annotations + active in-progress annotation
-                for item in &self.annotations {
-                    self.paint_annotation(ui.painter(), item);
+                // Draw committed annotations + active in-progress annotation (clipped to selection)
+                let ann_painter = if let Some(sel) = self.selection {
+                    ui.painter().with_clip_rect(sel)
+                } else {
+                    ui.painter().clone()
+                };
+                let hovered_text_idx = if !is_dragging_canvas
+                    && !in_ui_overlay
+                    && self.text_input_pos.is_none()
+                    && matches!(self.tool, AnnotationTool::Text | AnnotationTool::Select)
+                {
+                    pointer_pos.and_then(|pt| self.hit_test_text_annotation(ctx, pt))
+                } else {
+                    None
+                };
+                for (idx, item) in self.annotations.iter().enumerate() {
+                    if self.editing_text_idx == Some(idx) {
+                        continue;
+                    }
+                    self.paint_annotation(&ann_painter, item);
+                    if let AnnotationItem::Text {
+                        pos, text, size, ..
+                    } = item
+                    {
+                        let is_sel = self.selected_text_idx == Some(idx);
+                        let is_hov = hovered_text_idx == Some(idx);
+                        if is_sel || is_hov {
+                            let r = self.text_annotation_rect(ctx, *pos, text, *size);
+                            let stroke = if is_sel {
+                                Stroke::new(1.5_f32, Color32::from_rgb(59, 130, 246))
+                            } else {
+                                Stroke::new(
+                                    1.0_f32,
+                                    Color32::from_rgba_unmultiplied(148, 163, 184, 200),
+                                )
+                            };
+                            ann_painter.rect_stroke(r, Rounding::same(4.0), stroke);
+                        }
+                    }
                 }
                 if let Some(active) = &self.active_annotation {
-                    self.paint_annotation(ui.painter(), active);
+                    self.paint_annotation(&ann_painter, active);
                 }
 
-                // 5. Draw selection border, 8 resize handles, and W×H dimension pill
+                // Draw selection border, 8 resize handles, and W×H dimension pill
                 if let Some(sel) = self.selection {
                     ui.painter().rect_stroke(
                         sel,
@@ -408,218 +1076,49 @@ impl ScreenshotSlotUi {
                     );
                 }
             });
+    }
 
-        // 6. Floating Text Input Popover (when Text tool clicked on canvas)
-        if let Some(tpos) = self.text_input_pos {
-            let mut commit_text = false;
-            let mut cancel_text = false;
-            egui::Area::new(egui::Id::new(("screenshot_text_input", self.slot_idx)))
-                .fixed_pos(tpos)
-                .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
-                    egui::Frame::none()
-                        .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 240))
-                        .stroke(Stroke::new(1.5_f32, self.stroke_color))
-                        .rounding(Rounding::same(8.0))
-                        .inner_margin(Margin::same(8.0))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                let resp = ui.add_sized(
-                                    [200.0, 24.0],
-                                    egui::TextEdit::singleline(&mut self.text_input_buf)
-                                        .hint_text(tr("Type annotation...", "Nhập chữ chú thích...")),
-                                );
-                                resp.request_focus();
-                                if ui.input(|i| i.key_pressed(Key::Enter))
-                                    || primary_button(ui, "OK").clicked()
-                                {
-                                    commit_text = true;
-                                }
-                                if secondary_button(ui, "✕").clicked() {
-                                    cancel_text = true;
-                                }
-                            });
-                        });
-                });
-            if commit_text {
-                let txt = self.text_input_buf.trim().to_string();
-                if !txt.is_empty() {
-                    self.annotations.push(AnnotationItem::Text {
-                        pos: tpos,
-                        text: txt,
-                        color: self.stroke_color,
-                        size: (self.stroke_width * 5.0).clamp(14.0, 32.0),
-                    });
+    fn update_canvas_cursor(&self, ctx: &egui::Context, pointer_pos: Option<Pos2>) {
+        let Some(pos) = pointer_pos else {
+            return;
+        };
+        if let Some(sel) = self.selection {
+            for (handle, h_rect) in Self::resize_handle_rects(sel) {
+                if h_rect.expand(4.0).contains(pos) {
+                    let icon = match handle {
+                        ResizeHandle::TopLeft | ResizeHandle::BottomRight => {
+                            CursorIcon::ResizeNwSe
+                        }
+                        ResizeHandle::TopRight | ResizeHandle::BottomLeft => {
+                            CursorIcon::ResizeNeSw
+                        }
+                        ResizeHandle::Top | ResizeHandle::Bottom => CursorIcon::ResizeVertical,
+                        ResizeHandle::Left | ResizeHandle::Right => CursorIcon::ResizeHorizontal,
+                    };
+                    ctx.set_cursor_icon(icon);
+                    return;
                 }
-                self.text_input_pos = None;
-                self.text_input_buf.clear();
-            } else if cancel_text {
-                self.text_input_pos = None;
-                self.text_input_buf.clear();
             }
-        }
-
-        // 7. Floating Annotation & Export Toolbar (only shown AFTER region selection & any drag finishes)
-        if self.drag_action.is_none() && self.active_annotation.is_none() {
-            if let Some(tb_rect) = self.compute_toolbar_rect(ctx.screen_rect()) {
-                let was_hidden = self.last_toolbar_rect.is_none();
-                let mut do_copy = false;
-                let mut do_save = false;
-                let mut do_save_as = false;
-                let mut do_cancel = false;
-
-                let area_resp = egui::Area::new(egui::Id::new(("screenshot_toolbar", self.slot_idx)))
-                    .fixed_pos(tb_rect.min)
-                    .order(egui::Order::Foreground)
-                    .show(ctx, |ui| {
-                        let p = palette();
-                        egui::Frame::none()
-                            .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 245))
-                            .stroke(Stroke::new(1.0_f32, p.border))
-                            .rounding(Rounding::same(10.0))
-                            .inner_margin(Margin::symmetric(10.0, 6.0))
-                            .show(ui, |ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
-                                ui.spacing_mut().button_padding = egui::vec2(8.0, 5.0);
-                                ui.horizontal(|ui| {
-                                    // Tool buttons (selected AFTER choosing region; default = Rect)
-                                    let tools = [
-                                        (AnnotationTool::Rect, "▭"),
-                                        (AnnotationTool::Arrow, "↗"),
-                                        (AnnotationTool::Line, "╱"),
-                                        (AnnotationTool::Pen, "✎"),
-                                        (AnnotationTool::Text, "T"),
-                                        (AnnotationTool::Mosaic, "▦"),
-                                        (AnnotationTool::Select, "✥"),
-                                    ];
-                                    for (t, icon) in tools {
-                                        let active = self.tool == t;
-                                        let btn = if active {
-                                            primary_button(ui, icon)
-                                        } else {
-                                            secondary_button(ui, icon)
-                                        };
-                                        if btn.clicked() {
-                                            self.tool = t;
-                                        }
-                                    }
-
-                                    ui.separator();
-
-                                    // Color swatches
-                                    let colors = [
-                                        Color32::from_rgb(239, 68, 68),   // Red
-                                        Color32::from_rgb(245, 158, 11),  // Amber
-                                        Color32::from_rgb(34, 197, 94),   // Green
-                                        Color32::from_rgb(59, 130, 246),  // Blue
-                                        Color32::from_rgb(168, 85, 247),  // Purple
-                                        Color32::WHITE,
-                                    ];
-                                    for col in colors {
-                                        let (rect, resp) = ui.allocate_exact_size(
-                                            egui::vec2(18.0, 18.0),
-                                            Sense::click(),
-                                        );
-                                        ui.painter().circle_filled(rect.center(), 7.5, col);
-                                        if self.stroke_color == col {
-                                            ui.painter().circle_stroke(
-                                                rect.center(),
-                                                8.5,
-                                                Stroke::new(2.0_f32, Color32::WHITE),
-                                            );
-                                        }
-                                        if resp.clicked() {
-                                            self.stroke_color = col;
-                                        }
-                                    }
-
-                                    ui.separator();
-
-                                    // Undo & Fullscreen
-                                    if secondary_button(ui, "↶").clicked() {
-                                        self.annotations.pop();
-                                    }
-                                    if secondary_button(ui, tr("⛶ Full", "⛶ Toàn màn")).clicked() {
-                                        self.selection = Some(Rect::from_min_size(
-                                            Pos2::ZERO,
-                                            egui::vec2(self.logical_w, self.logical_h),
-                                        ));
-                                    }
-
-                                    ui.separator();
-
-                                    // Save PNG, Copy, Cancel
-                                    let alt_held = ctx.input(|i| i.modifiers.alt);
-                                    let cfg = core_input::get_input_config();
-                                    let save_tip = if cfg.screenshot_ask_where_to_save {
-                                        tr(
-                                            "Lưu ảnh PNG (Cmd+S) • Mở hộp thoại chọn vị trí lưu và đặt tên",
-                                            "Save PNG (Cmd+S) • Open dialog to choose location and name",
-                                        )
-                                        .to_string()
-                                    } else {
-                                        format!(
-                                            "{} {} (Cmd+S) • {}",
-                                            tr("Lưu vào", "Save to"),
-                                            cfg.screenshot_save_directory,
-                                            tr("Giữ Option hoặc Cmd+Shift+S để chọn vị trí", "Hold Option or Cmd+Shift+S to choose folder"),
-                                        )
-                                    };
-                                    if secondary_button(ui, tr("💾 Save", "💾 Lưu PNG"))
-                                        .on_hover_text(save_tip)
-                                        .clicked()
-                                    {
-                                        if alt_held {
-                                            do_save_as = true;
-                                        } else {
-                                            do_save = true;
-                                        }
-                                    }
-                                    if primary_button(ui, tr("📋 Copy ↵", "📋 Copy ↵"))
-                                        .on_hover_text(tr(
-                                            "Copy vào Clipboard và đóng overlay (Enter / Cmd+C)",
-                                            "Copy to Clipboard and close overlay (Enter / Cmd+C)",
-                                        ))
-                                        .clicked()
-                                    {
-                                        do_copy = true;
-                                    }
-                                    if danger_button(ui, "✕ Esc")
-                                        .on_hover_text(tr(
-                                            "Đóng (Esc / Cmd+W) • Nhấn Esc 3 lần hoặc Ctrl+Shift+Esc để tắt app khẩn cấp",
-                                            "Close (Esc / Cmd+W) • Press Esc 3 times or Ctrl+Shift+Esc for emergency quit",
-                                        ))
-                                        .clicked()
-                                    {
-                                        do_cancel = true;
-                                    }
-                                });
-                            });
-                    });
-
-                let actual_rect = area_resp.response.rect;
-                if actual_rect.width() > 100.0 && actual_rect.height() > 20.0 {
-                    let size_changed = (self.toolbar_size - actual_rect.size()).length_sq() > 1.0;
-                    self.toolbar_size = actual_rect.size();
-                    self.last_toolbar_rect = Some(actual_rect);
-                    if was_hidden || size_changed {
-                        ctx.request_repaint();
+            if sel.contains(pos) {
+                let icon = match self.tool {
+                    AnnotationTool::Select => {
+                        if matches!(
+                            self.drag_action,
+                            Some(DragAction::MoveSelection(_) | DragAction::MoveText { .. })
+                        ) {
+                            CursorIcon::Grabbing
+                        } else {
+                            CursorIcon::Grab
+                        }
                     }
-                } else if was_hidden {
-                    ctx.request_repaint();
-                }
-
-                if do_copy {
-                    self.export_and_finish(true, false, proxy);
-                } else if do_save_as {
-                    self.export_and_finish(false, true, proxy);
-                } else if do_save {
-                    self.export_and_finish(false, false, proxy);
-                } else if do_cancel {
-                    let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
-                }
+                    AnnotationTool::Text => CursorIcon::Text,
+                    _ => CursorIcon::Crosshair,
+                };
+                ctx.set_cursor_icon(icon);
+                return;
             }
         }
+        ctx.set_cursor_icon(CursorIcon::Crosshair);
     }
 
     fn compute_toolbar_rect(&self, screen_rect: Rect) -> Option<Rect> {
@@ -686,16 +1185,31 @@ impl ScreenshotSlotUi {
         let mut changed = false;
         self.active_annotation_anchor = None;
         if let Some(finished) = self.active_annotation.take() {
-            self.annotations.push(finished);
+            let valid = match &finished {
+                AnnotationItem::Rect { rect, .. } | AnnotationItem::Mosaic { rect } => {
+                    let r = Rect::from_two_pos(rect.min, rect.max);
+                    r.width() >= 2.0 && r.height() >= 2.0
+                }
+                AnnotationItem::Line { start, end, .. }
+                | AnnotationItem::Arrow { start, end, .. } => start.distance(*end) >= 2.0,
+                AnnotationItem::Pen { points, .. } => !points.is_empty(),
+                AnnotationItem::Text { text, .. } => !text.trim().is_empty(),
+            };
+            if valid {
+                self.annotations.push(finished);
+            }
             changed = true;
         }
         if let Some(drag) = self.drag_action.take() {
             changed = true;
-            if let DragAction::CreateNew(_) = drag {
+            if let DragAction::CreateNew { previous, .. } = drag {
                 if let Some(sel) = self.selection {
                     if sel.width() < 8.0 || sel.height() < 8.0 {
-                        // Click without drag selects fullscreen if in fullscreen_picker_mode, else clears
-                        if self.fullscreen_picker_mode {
+                        // Click without drag restores previous selection if one existed,
+                        // otherwise selects fullscreen in picker mode or clears.
+                        if let Some(prev) = previous {
+                            self.selection = Some(prev);
+                        } else if self.fullscreen_picker_mode {
                             self.selection = Some(Rect::from_min_size(
                                 Pos2::ZERO,
                                 egui::vec2(self.logical_w, self.logical_h),
@@ -704,8 +1218,8 @@ impl ScreenshotSlotUi {
                         } else {
                             self.selection = None;
                         }
-                    } else {
-                        // Region selection completed -> default active tool to Rect (drawing square/rectangle)
+                    } else if self.annotations.is_empty() {
+                        // Region selection completed -> default active tool to Rect
                         self.tool = AnnotationTool::Rect;
                     }
                 }
@@ -754,21 +1268,23 @@ impl ScreenshotSlotUi {
             if let Some(sel) = self.selection {
                 // 1. Always allow grabbing the 8 border handles to resize the capture region
                 for (handle, h_rect) in Self::resize_handle_rects(sel) {
-                    if h_rect.expand(5.0).contains(pos) {
+                    if h_rect.expand(4.0).contains(pos) {
                         self.drag_action = Some(DragAction::Resize {
                             handle,
                             initial: sel,
                         });
+                        ctx.request_repaint();
                         return;
                     }
                 }
 
-                // 2. Inside selection: draw annotation (default = Rect) or move selection if Select tool is active
+                // 2. Inside selection: draw annotation (default = Rect), edit existing text, or move text/selection
                 if sel.contains(pos) {
                     if self.tool != AnnotationTool::Select {
-                        self.active_annotation_anchor = Some(pos);
+                        self.selected_text_idx = None;
                         match self.tool {
                             AnnotationTool::Rect => {
+                                self.active_annotation_anchor = Some(pos);
                                 self.active_annotation = Some(AnnotationItem::Rect {
                                     rect: Rect::from_two_pos(pos, pos),
                                     color: self.stroke_color,
@@ -776,6 +1292,7 @@ impl ScreenshotSlotUi {
                                 });
                             }
                             AnnotationTool::Line => {
+                                self.active_annotation_anchor = Some(pos);
                                 self.active_annotation = Some(AnnotationItem::Line {
                                     start: pos,
                                     end: pos,
@@ -784,6 +1301,7 @@ impl ScreenshotSlotUi {
                                 });
                             }
                             AnnotationTool::Arrow => {
+                                self.active_annotation_anchor = Some(pos);
                                 self.active_annotation = Some(AnnotationItem::Arrow {
                                     start: pos,
                                     end: pos,
@@ -792,6 +1310,7 @@ impl ScreenshotSlotUi {
                                 });
                             }
                             AnnotationTool::Pen => {
+                                self.active_annotation_anchor = Some(pos);
                                 self.active_annotation = Some(AnnotationItem::Pen {
                                     points: vec![pos],
                                     color: self.stroke_color,
@@ -799,30 +1318,71 @@ impl ScreenshotSlotUi {
                                 });
                             }
                             AnnotationTool::Mosaic => {
+                                self.active_annotation_anchor = Some(pos);
                                 self.active_annotation = Some(AnnotationItem::Mosaic {
                                     rect: Rect::from_two_pos(pos, pos),
                                 });
                             }
                             AnnotationTool::Text => {
-                                self.text_input_pos = Some(pos);
-                                self.text_input_buf.clear();
+                                if let Some(hit_idx) = self.hit_test_text_annotation(ctx, pos) {
+                                    self.open_text_for_editing(hit_idx);
+                                } else {
+                                    self.editing_text_idx = None;
+                                    self.text_input_pos = Some(pos);
+                                    self.text_input_buf.clear();
+                                    self.text_input_just_opened = true;
+                                }
                             }
                             AnnotationTool::Select => {}
                         }
+                        ctx.request_repaint();
+                        return;
+                    } else if let Some(hit_idx) = self.hit_test_text_annotation(ctx, pos) {
+                        if ctx.input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary))
+                        {
+                            self.open_text_for_editing(hit_idx);
+                        } else if let Some(AnnotationItem::Text {
+                            pos: text_pos,
+                            color,
+                            size,
+                            ..
+                        }) = self.annotations.get(hit_idx).cloned()
+                        {
+                            self.selected_text_idx = Some(hit_idx);
+                            self.stroke_color = color;
+                            self.stroke_width = (size / 5.0).clamp(2.5, 6.5);
+                            self.drag_action = Some(DragAction::MoveText {
+                                idx: hit_idx,
+                                offset: pos - text_pos,
+                                start_pos: pos,
+                                moved: false,
+                            });
+                        }
+                        ctx.request_repaint();
                         return;
                     } else {
+                        self.selected_text_idx = None;
                         self.drag_action = Some(DragAction::MoveSelection(pos - sel.min));
+                        ctx.request_repaint();
                         return;
                     }
                 }
+
+                // 3. Click outside existing selection: protect existing annotations from accidental wipe
+                if !self.annotations.is_empty() {
+                    return;
+                }
             }
 
-            // 3. Outside existing selection (or no selection yet): start selecting a new region
-            self.tool = AnnotationTool::Rect;
+            // 4. Start selecting a new region (when no selection yet, or no annotations drawn yet)
+            let previous = self.selection;
             self.last_toolbar_rect = None;
-            self.annotations.clear();
-            self.drag_action = Some(DragAction::CreateNew(pos));
+            self.drag_action = Some(DragAction::CreateNew {
+                anchor: pos,
+                previous,
+            });
             self.selection = Some(Rect::from_two_pos(pos, pos));
+            ctx.request_repaint();
         } else if down {
             if let Some(active) = &mut self.active_annotation {
                 match active {
@@ -834,7 +1394,7 @@ impl ScreenshotSlotUi {
                         *end = pos;
                     }
                     AnnotationItem::Pen { points, .. } => {
-                        if points.last().map_or(true, |last| last.distance(pos) > 2.0) {
+                        if points.last().is_none_or(|last| last.distance(pos) > 2.0) {
                             points.push(pos);
                         }
                     }
@@ -845,7 +1405,7 @@ impl ScreenshotSlotUi {
 
             if let Some(drag) = self.drag_action {
                 match drag {
-                    DragAction::CreateNew(anchor) => {
+                    DragAction::CreateNew { anchor, .. } => {
                         let r = Rect::from_two_pos(anchor, pos).intersect(screen_rect);
                         self.selection = Some(r);
                     }
@@ -893,6 +1453,40 @@ impl ScreenshotSlotUi {
                             }
                         }
                         self.selection = Some(Rect::from_two_pos(min, max).intersect(screen_rect));
+                    }
+                    DragAction::MoveText {
+                        idx,
+                        offset,
+                        start_pos,
+                        moved,
+                    } => {
+                        let moved_now = moved || pos.distance(start_pos) > 3.0;
+                        if moved_now {
+                            self.drag_action = Some(DragAction::MoveText {
+                                idx,
+                                offset,
+                                start_pos,
+                                moved: true,
+                            });
+                            let target = pos - offset;
+                            let clamped = if let Some(sel) = self.selection {
+                                egui::pos2(
+                                    target
+                                        .x
+                                        .clamp(sel.left() + 2.0, (sel.right() - 12.0).max(sel.left() + 2.0)),
+                                    target
+                                        .y
+                                        .clamp(sel.top() + 2.0, (sel.bottom() - 12.0).max(sel.top() + 2.0)),
+                                )
+                            } else {
+                                target
+                            };
+                            if let Some(AnnotationItem::Text { pos: text_pos, .. }) =
+                                self.annotations.get_mut(idx)
+                            {
+                                *text_pos = clamped;
+                            }
+                        }
                     }
                 }
             }
@@ -943,7 +1537,9 @@ impl ScreenshotSlotUi {
                 color,
                 width,
             } => {
-                if points.len() >= 2 {
+                if points.len() == 1 {
+                    painter.circle_filled(points[0], (*width * 0.5).max(1.0), *color);
+                } else if points.len() >= 2 {
                     for w in points.windows(2) {
                         painter.line_segment([w[0], w[1]], Stroke::new(*width, *color));
                     }
@@ -951,18 +1547,64 @@ impl ScreenshotSlotUi {
             }
             AnnotationItem::Mosaic { rect } => {
                 let r = Rect::from_two_pos(rect.min, rect.max);
-                let step = 10.0f32;
+                let step = 12.0f32;
+                let has_raw = !self.raw_rgba.is_empty()
+                    && self.pixel_w > 0
+                    && self.pixel_h > 0
+                    && self.logical_w > 0.0
+                    && self.logical_h > 0.0;
+                let sx = (self.pixel_w as f32 / self.logical_w.max(1.0)).max(0.01);
+                let sy = (self.pixel_h as f32 / self.logical_h.max(1.0)).max(0.01);
+
                 let mut y = r.min.y;
                 let mut row = 0usize;
                 while y < r.max.y {
+                    let y_next = (y + step).min(r.max.y);
                     let mut x = r.min.x;
                     let mut col = 0usize;
                     while x < r.max.x {
-                        let cell = Rect::from_min_max(
-                            egui::pos2(x, y),
-                            egui::pos2((x + step).min(r.max.x), (y + step).min(r.max.y)),
-                        );
-                        let shade = if (row + col) % 2 == 0 {
+                        let x_next = (x + step).min(r.max.x);
+                        let cell = Rect::from_min_max(egui::pos2(x, y), egui::pos2(x_next, y_next));
+                        let shade = if has_raw {
+                            let px0 = ((x * sx).floor() as isize)
+                                .clamp(0, self.pixel_w as isize - 1)
+                                as usize;
+                            let py0 = ((y * sy).floor() as isize)
+                                .clamp(0, self.pixel_h as isize - 1)
+                                as usize;
+                            let px1 = ((x_next * sx).ceil() as isize)
+                                .clamp((px0 + 1) as isize, self.pixel_w as isize)
+                                as usize;
+                            let py1 = ((y_next * sy).ceil() as isize)
+                                .clamp((py0 + 1) as isize, self.pixel_h as isize)
+                                as usize;
+                            let mut sr = 0u64;
+                            let mut sg = 0u64;
+                            let mut sb = 0u64;
+                            let mut cnt = 0u64;
+                            let mut py = py0;
+                            while py < py1 {
+                                let mut px = px0;
+                                while px < px1 {
+                                    let idx = (py * self.pixel_w + px) * 4;
+                                    sr += self.raw_rgba[idx] as u64;
+                                    sg += self.raw_rgba[idx + 1] as u64;
+                                    sb += self.raw_rgba[idx + 2] as u64;
+                                    cnt += 1;
+                                    px += 2;
+                                }
+                                py += 2;
+                            }
+                            if cnt > 0 {
+                                Color32::from_rgb(
+                                    (sr / cnt) as u8,
+                                    (sg / cnt) as u8,
+                                    (sb / cnt) as u8,
+                                )
+                            } else {
+                                Color32::from_rgb(51, 65, 85)
+                            }
+                        } else if (row + col) % 2 == 0 {
                             Color32::from_rgba_unmultiplied(30, 41, 59, 215)
                         } else {
                             Color32::from_rgba_unmultiplied(71, 85, 105, 215)
@@ -998,6 +1640,7 @@ impl ScreenshotSlotUi {
         ask_where_dialog: bool,
         proxy: &EventLoopProxy<AppUserEvent>,
     ) {
+        self.commit_active_text_input();
         let Some(sel) = self.selection else {
             let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
             return;
@@ -1043,8 +1686,8 @@ impl ScreenshotSlotUi {
         if self.pixel_w == 0 || self.pixel_h == 0 || self.raw_rgba.is_empty() {
             return None;
         }
-        let sx = (self.pixel_w as f32 / self.logical_w.max(1.0)).max(1.0);
-        let sy = (self.pixel_h as f32 / self.logical_h.max(1.0)).max(1.0);
+        let sx = (self.pixel_w as f32 / self.logical_w.max(1.0)).max(0.01);
+        let sy = (self.pixel_h as f32 / self.logical_h.max(1.0)).max(0.01);
 
         let x0 = ((sel.min.x * sx).round() as isize).clamp(0, self.pixel_w as isize - 1) as usize;
         let y0 = ((sel.min.y * sy).round() as isize).clamp(0, self.pixel_h as isize - 1) as usize;
@@ -1155,7 +1798,7 @@ impl ScreenshotSlotUi {
                     let len = dir.length();
                     if len > 4.0 {
                         let u = dir / len;
-                        let head_len = (w_px * 4.2).max(16.0);
+                        let head_len = (*width * 4.2).max(12.0) * sx;
                         let perp = egui::vec2(-u.y, u.x);
                         let p1 = b - u * head_len + perp * (head_len * 0.45);
                         let p2 = b - u * head_len - perp * (head_len * 0.45);
@@ -1169,15 +1812,50 @@ impl ScreenshotSlotUi {
                     width,
                 } => {
                     let w_px = (*width * sx).max(2.0);
-                    for pair in points.windows(2) {
-                        let a =
-                            egui::pos2((pair[0].x - sel.left()) * sx, (pair[0].y - sel.top()) * sy);
-                        let b =
-                            egui::pos2((pair[1].x - sel.left()) * sx, (pair[1].y - sel.top()) * sy);
-                        draw_thick_line(&mut cropped, cw, ch, a, b, *color, w_px);
+                    if points.len() == 1 {
+                        let p = egui::pos2(
+                            (points[0].x - sel.left()) * sx,
+                            (points[0].y - sel.top()) * sy,
+                        );
+                        draw_thick_line(&mut cropped, cw, ch, p, p, *color, w_px);
+                    } else {
+                        for pair in points.windows(2) {
+                            let a = egui::pos2(
+                                (pair[0].x - sel.left()) * sx,
+                                (pair[0].y - sel.top()) * sy,
+                            );
+                            let b = egui::pos2(
+                                (pair[1].x - sel.left()) * sx,
+                                (pair[1].y - sel.top()) * sy,
+                            );
+                            draw_thick_line(&mut cropped, cw, ch, a, b, *color, w_px);
+                        }
                     }
                 }
-                AnnotationItem::Text { .. } => {}
+                AnnotationItem::Text {
+                    pos,
+                    text,
+                    color,
+                    size,
+                } => {
+                    let tx = (pos.x - sel.left()) * sx;
+                    let ty = (pos.y - sel.top()) * sy;
+                    let font_px = (*size * sy).max(10.0);
+                    let [cr, cg, cb, ca] = color.to_array();
+                    let _ = draw_text_rgba8(
+                        &mut cropped,
+                        cw,
+                        ch,
+                        tx,
+                        ty,
+                        text,
+                        font_px,
+                        cr,
+                        cg,
+                        cb,
+                        ca,
+                    );
+                }
             }
         }
 
@@ -1298,7 +1976,10 @@ mod tests {
 
         let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(1440.0, 900.0));
         // While dragging a region, toolbar must NOT be computed or intercept pointer release
-        slot.drag_action = Some(DragAction::CreateNew(egui::pos2(20.0, 20.0)));
+        slot.drag_action = Some(DragAction::CreateNew {
+            anchor: egui::pos2(20.0, 20.0),
+            previous: None,
+        });
         assert!(slot.compute_toolbar_rect(screen).is_none());
 
         // Once mouse is released (`finalize_canvas_drag`), toolbar immediately appears
@@ -1311,5 +1992,230 @@ mod tests {
         assert!(tb_rect.width() >= 720.0);
         assert!(tb_rect.right() <= screen.right());
         assert!(!tb_rect.expand(3.0).contains(egui::pos2(120.0, 100.0)));
+    }
+
+    #[test]
+    fn test_all_annotation_tools_and_text_rasterize_into_png() {
+        let mut slot = ScreenshotSlotUi::new(0);
+        let logical_w = 200usize;
+        let logical_h = 150usize;
+        let pixel_w = 400usize;
+        let pixel_h = 300usize;
+        // Solid slate background (15, 23, 42) + bright patch inside Mosaic region
+        let mut rgba = vec![0u8; pixel_w * pixel_h * 4];
+        for py in 0..pixel_h {
+            for px in 0..pixel_w {
+                let idx = (py * pixel_w + px) * 4;
+                if px >= 280 && px < 320 && py >= 200 && py < 240 && ((px + py) % 2 == 0) {
+                    rgba[idx] = 250;
+                    rgba[idx + 1] = 250;
+                    rgba[idx + 2] = 250;
+                } else {
+                    rgba[idx] = 15;
+                    rgba[idx + 1] = 23;
+                    rgba[idx + 2] = 42;
+                }
+                rgba[idx + 3] = 255;
+            }
+        }
+        slot.load_session_slot(
+            "Built-in Retina Display".to_string(),
+            logical_w,
+            logical_h,
+            pixel_w,
+            pixel_h,
+            rgba,
+            false,
+            false,
+        );
+        let sel = Rect::from_min_max(egui::pos2(20.0, 20.0), egui::pos2(180.0, 140.0));
+        slot.selection = Some(sel);
+
+        let red = Color32::from_rgb(239, 68, 68);
+        let green = Color32::from_rgb(34, 197, 94);
+        let amber = Color32::from_rgb(245, 158, 11);
+        let blue = Color32::from_rgb(59, 130, 246);
+        let white = Color32::WHITE;
+
+        slot.annotations.push(AnnotationItem::Rect {
+            rect: Rect::from_min_max(egui::pos2(30.0, 30.0), egui::pos2(70.0, 60.0)),
+            color: red,
+            width: 3.0,
+        });
+        slot.annotations.push(AnnotationItem::Line {
+            start: egui::pos2(30.0, 75.0),
+            end: egui::pos2(90.0, 75.0),
+            color: green,
+            width: 3.0,
+        });
+        slot.annotations.push(AnnotationItem::Arrow {
+            start: egui::pos2(30.0, 90.0),
+            end: egui::pos2(90.0, 90.0),
+            color: amber,
+            width: 3.0,
+        });
+        slot.annotations.push(AnnotationItem::Pen {
+            points: vec![egui::pos2(105.0, 75.0)],
+            color: blue,
+            width: 4.0,
+        });
+        slot.annotations.push(AnnotationItem::Mosaic {
+            rect: Rect::from_min_max(egui::pos2(130.0, 95.0), egui::pos2(165.0, 125.0)),
+        });
+        slot.annotations.push(AnnotationItem::Text {
+            pos: egui::pos2(30.0, 102.0),
+            text: "Xin chào Tiếng Việt".to_string(),
+            color: white,
+            size: 18.0,
+        });
+
+        let png = slot
+            .rasterize_cropped_png(sel)
+            .expect("rasterize_cropped_png should succeed with all annotations");
+        let (dw, dh, decoded) =
+            crate::macos_window::decode_image_bytes_to_rgba8(&png).expect("Should decode PNG");
+        assert_eq!((dw, dh), (320, 240));
+
+        let has_color_near = |lx: f32, ly: f32, lw: f32, lh: f32, pred: &dyn Fn(u8, u8, u8) -> bool| {
+            let x0 = (((lx - sel.min.x) * 2.0).floor() as usize).min(dw - 1);
+            let y0 = (((ly - sel.min.y) * 2.0).floor() as usize).min(dh - 1);
+            let x1 = (((lx - sel.min.x + lw) * 2.0).ceil() as usize).min(dw);
+            let y1 = (((ly - sel.min.y + lh) * 2.0).ceil() as usize).min(dh);
+            let mut count = 0usize;
+            for py in y0..y1 {
+                for px in x0..x1 {
+                    let idx = (py * dw + px) * 4;
+                    if pred(decoded[idx], decoded[idx + 1], decoded[idx + 2]) {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+
+        assert!(has_color_near(28.0, 28.0, 44.0, 6.0, &|r, _g, b| r > 200 && b < 100) > 10);
+        assert!(has_color_near(28.0, 72.0, 64.0, 6.0, &|r, g, _b| g > 170 && r < 100) > 10);
+        assert!(has_color_near(28.0, 86.0, 66.0, 10.0, &|r, g, b| r > 200 && g > 130 && b < 80) > 10);
+        assert!(has_color_near(102.0, 72.0, 8.0, 8.0, &|r, _g, b| b > 200 && r < 100) > 4);
+        assert!(has_color_near(138.0, 98.0, 24.0, 24.0, &|r, g, b| r > 80 && g > 80 && b > 80) > 20);
+        assert!(
+            has_color_near(28.0, 98.0, 140.0, 32.0, &|r, g, b| r > 180 && g > 180 && b > 180)
+                > 30,
+            "Text annotation should rasterize visible bright glyphs into exported PNG"
+        );
+    }
+
+    #[test]
+    fn test_text_input_commit_cancel_and_tool_switch_never_locks_canvas() {
+        let mut slot = ScreenshotSlotUi::new(0);
+        slot.selection = Some(Rect::from_min_max(
+            egui::pos2(20.0, 20.0),
+            egui::pos2(220.0, 220.0),
+        ));
+        slot.select_tool(AnnotationTool::Text);
+        slot.text_input_pos = Some(egui::pos2(50.0, 60.0));
+        slot.text_input_buf = "Ghi chú".to_string();
+        slot.text_input_just_opened = true;
+
+        // Switching to Arrow while text popover is open must commit the text and clear text_input_pos
+        slot.select_tool(AnnotationTool::Arrow);
+        assert!(slot.text_input_pos.is_none());
+        assert!(!slot.text_input_just_opened);
+        assert_eq!(slot.tool, AnnotationTool::Arrow);
+        assert_eq!(slot.annotations.len(), 1);
+        assert!(matches!(
+            &slot.annotations[0],
+            AnnotationItem::Text { text, .. } if text == "Ghi chú"
+        ));
+
+        // Cancel active text input discards buffer without pushing a second annotation
+        slot.select_tool(AnnotationTool::Text);
+        slot.text_input_pos = Some(egui::pos2(70.0, 80.0));
+        slot.text_input_buf = "Bỏ qua".to_string();
+        assert!(slot.cancel_active_text_input());
+        assert!(slot.text_input_pos.is_none());
+        assert!(slot.text_input_buf.is_empty());
+        assert_eq!(slot.annotations.len(), 1);
+
+        // Tiny CreateNew click restores previous selection without losing it
+        let ctx = egui::Context::default();
+        let prev = slot.selection;
+        slot.drag_action = Some(DragAction::CreateNew {
+            anchor: egui::pos2(10.0, 10.0),
+            previous: prev,
+        });
+        slot.selection = Some(Rect::from_min_max(
+            egui::pos2(10.0, 10.0),
+            egui::pos2(12.0, 12.0),
+        ));
+        slot.finalize_canvas_drag(&ctx);
+        assert_eq!(slot.selection, prev);
+    }
+
+    #[test]
+    fn test_select_edit_move_and_delete_existing_text_annotation() {
+        let mut slot = ScreenshotSlotUi::new(0);
+        slot.selection = Some(Rect::from_min_max(
+            egui::pos2(20.0, 20.0),
+            egui::pos2(300.0, 220.0),
+        ));
+        slot.annotations.push(AnnotationItem::Text {
+            pos: egui::pos2(60.0, 80.0),
+            text: "Chữ ban đầu".to_string(),
+            color: Color32::from_rgb(239, 68, 68),
+            size: 20.0,
+        });
+
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |_| {});
+        let hit = slot.hit_test_text_annotation(&ctx, egui::pos2(72.0, 88.0));
+        assert_eq!(hit, Some(0));
+
+        // 1. Open existing text, edit text + color + size, commit -> updates in place without duplicating
+        assert!(slot.open_text_for_editing(0));
+        assert_eq!(slot.editing_text_idx, Some(0));
+        assert_eq!(slot.text_input_buf, "Chữ ban đầu");
+        slot.text_input_buf = "Đã sửa chữ".to_string();
+        slot.stroke_color = Color32::from_rgb(34, 197, 94);
+        slot.stroke_width = 6.5;
+        assert!(slot.commit_active_text_input());
+        assert_eq!(slot.annotations.len(), 1);
+        assert!(slot.editing_text_idx.is_none());
+        assert!(matches!(
+            &slot.annotations[0],
+            AnnotationItem::Text { text, color, size, .. }
+                if text == "Đã sửa chữ"
+                && *color == Color32::from_rgb(34, 197, 94)
+                && (*size - 32.5).abs() < 0.1
+        ));
+
+        // 2. Open and cancel preserves the existing text unchanged
+        assert!(slot.open_text_for_editing(0));
+        slot.text_input_buf = "Hủy bỏ".to_string();
+        assert!(slot.cancel_active_text_input());
+        assert_eq!(slot.annotations.len(), 1);
+        assert!(matches!(
+            &slot.annotations[0],
+            AnnotationItem::Text { text, .. } if text == "Đã sửa chữ"
+        ));
+
+        // 3. Open and commit empty string deletes the edited text
+        assert!(slot.open_text_for_editing(0));
+        slot.text_input_buf.clear();
+        assert!(slot.commit_active_text_input());
+        assert!(slot.annotations.is_empty());
+
+        // 4. Open and call delete_editing_text deletes the edited text
+        slot.annotations.push(AnnotationItem::Text {
+            pos: egui::pos2(80.0, 100.0),
+            text: "Xóa bằng nút".to_string(),
+            color: Color32::WHITE,
+            size: 20.0,
+        });
+        assert!(slot.open_text_for_editing(0));
+        assert!(slot.delete_editing_text());
+        assert!(slot.annotations.is_empty());
+        assert!(slot.text_input_pos.is_none());
+        assert!(slot.editing_text_idx.is_none());
     }
 }

@@ -133,12 +133,12 @@ impl GpuContext {
 pub fn load_macos_vietnamese_fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
 
-    // Primary Proportional font: Verdana.ttf (241 KB, static screen-optimized font with wide letter-spacing
-    // and full Vietnamese coverage so characters never collide or look cramped at 11pt-14pt),
-    // with Arial.ttf as fallback.
+    // Primary Proportional font: Arial.ttf (773 KB, static screen-optimized font with smooth curves
+    // and full Vietnamese coverage so characters render with round, crisp, anti-aliased geometry),
+    // with Verdana.ttf as fallback.
     let proportional_candidates = [
-        ("macos_verdana", "/System/Library/Fonts/Supplemental/Verdana.ttf"),
         ("macos_arial", "/System/Library/Fonts/Supplemental/Arial.ttf"),
+        ("macos_verdana", "/System/Library/Fonts/Supplemental/Verdana.ttf"),
     ];
     for (name, path) in proportional_candidates {
         if let Ok(bytes) = std::fs::read(path) {
@@ -540,6 +540,13 @@ impl WindowGpuSurface {
         resp.consumed
     }
 
+    /// Explicitly synchronize `egui_state`'s window focus flag with native macOS key-window status.
+    pub fn set_focused(&mut self, focused: bool) {
+        let _ = self
+            .egui_state
+            .on_window_event(&self.window, &WindowEvent::Focused(focused));
+    }
+
     /// Render a single frame using `egui` + `egui-wgpu` onto the window's Metal `CAMetalLayer`.
     /// Returns the shortest requested `repaint_delay` so the `winit` event loop can schedule `ControlFlow::WaitUntil`.
     pub fn render_frame<F>(
@@ -730,8 +737,8 @@ pub fn palette() -> Palette {
             bg_card_hover: Color32::from_rgb(226, 232, 240), // #e2e8f0
             bg_input: Color32::from_rgb(241, 245, 249),      // #f1f5f9
             border: Color32::from_rgb(203, 213, 225),        // #cbd5e1
-            text_primary: Color32::from_rgb(15, 23, 42),     // #0f172a
-            text_secondary: Color32::from_rgb(51, 65, 85),   // #334155
+            text_primary: Color32::from_rgb(30, 41, 59),     // #1e293b (slate-800: gentle, non-glaring contrast)
+            text_secondary: Color32::from_rgb(71, 85, 105),  // #475569
             text_muted: Color32::from_rgb(100, 116, 139),    // #64748b
             accent: Color32::from_rgb(37, 99, 235),          // #2563eb
             accent_text: Color32::from_rgb(29, 78, 216),     // #1d4ed8
@@ -753,9 +760,9 @@ pub fn palette() -> Palette {
             bg_card_hover: Color32::from_rgb(44, 52, 72),     // #2c3448
             bg_input: Color32::from_rgb(21, 25, 36),          // #151924 (solid & distinct)
             border: Color32::from_rgb(56, 66, 90),            // #38425a (crisp visible border)
-            text_primary: Color32::from_rgb(243, 244, 246),   // #f3f4f6
-            text_secondary: Color32::from_rgb(182, 190, 204), // #b6becc
-            text_muted: Color32::from_rgb(126, 136, 155),     // #7e889b
+            text_primary: Color32::from_rgb(235, 238, 243),   // #ebedf3 (soft off-white: reduces harsh luminance steps on non-retina displays)
+            text_secondary: Color32::from_rgb(176, 184, 198), // #b0b8c6
+            text_muted: Color32::from_rgb(120, 130, 148),     // #788294
             accent: Color32::from_rgb(59, 130, 246),          // #3b82f6
             accent_text: Color32::from_rgb(110, 176, 255),    // #6eb0ff
             accent_soft: Color32::from_rgb(28, 52, 98),       // #1c3462 (100% opaque navy tint)
@@ -829,23 +836,23 @@ pub fn apply_omni_theme(ctx: &egui::Context) {
     style.visuals = visuals;
     style.text_styles.insert(
         egui::TextStyle::Heading,
-        FontId::new(17.0, FontFamily::Proportional),
+        FontId::new(18.0, FontFamily::Proportional),
     );
     style.text_styles.insert(
         egui::TextStyle::Body,
-        FontId::new(13.0, FontFamily::Proportional),
+        FontId::new(13.5, FontFamily::Proportional),
     );
     style.text_styles.insert(
         egui::TextStyle::Button,
-        FontId::new(12.5, FontFamily::Proportional),
+        FontId::new(13.0, FontFamily::Proportional),
     );
     style.text_styles.insert(
         egui::TextStyle::Monospace,
-        FontId::new(12.0, FontFamily::Monospace),
+        FontId::new(12.5, FontFamily::Monospace),
     );
     style.text_styles.insert(
         egui::TextStyle::Small,
-        FontId::new(11.5, FontFamily::Proportional),
+        FontId::new(12.0, FontFamily::Proportional),
     );
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);
     style.spacing.button_padding = egui::vec2(10.0, 6.0);
@@ -944,7 +951,7 @@ pub fn tip_badge(ui: &mut egui::Ui, tooltip: &str) {
             rect.center(),
             egui::Align2::CENTER_CENTER,
             "?",
-            FontId::proportional(11.0),
+            FontId::proportional(11.5),
             fg,
         );
     }
@@ -952,7 +959,7 @@ pub fn tip_badge(ui: &mut egui::Ui, tooltip: &str) {
         ui.set_max_width(300.0);
         ui.label(
             RichText::new(&clean_tip)
-                .size(12.0)
+                .size(12.5)
                 .color(p.text_primary),
         );
     });
@@ -1046,7 +1053,7 @@ pub fn path_action_cell(ui: &mut egui::Ui, full_path: &str, include_finder: bool
         ui.spacing_mut().item_spacing.x = 4.0;
         let pill = egui::Button::new(
             RichText::new(&short)
-                .font(FontId::monospace(10.5))
+                .font(FontId::monospace(11.5))
                 .color(p.text_secondary),
         )
         .fill(p.bg_input)
@@ -1060,12 +1067,12 @@ pub fn path_action_cell(ui: &mut egui::Ui, full_path: &str, include_finder: bool
                 ui.set_max_width(380.0);
                 ui.label(
                     RichText::new(full_path)
-                        .font(FontId::monospace(11.0))
+                        .font(FontId::monospace(12.0))
                         .color(p.text_primary),
                 );
                 ui.label(
                     RichText::new(tr("Click to copy path", "Nhấn để copy đường dẫn"))
-                        .size(10.5)
+                        .size(11.0)
                         .color(p.accent_text),
                 );
             })
@@ -1075,7 +1082,7 @@ pub fn path_action_cell(ui: &mut egui::Ui, full_path: &str, include_finder: bool
             copied = Some(short.clone());
         }
 
-        let copy_btn = egui::Button::new(RichText::new("📋").size(11.0).color(p.text_secondary))
+        let copy_btn = egui::Button::new(RichText::new("📋").size(11.5).color(p.text_secondary))
             .fill(p.bg_card_hover)
             .stroke(Stroke::new(1.0_f32, p.border))
             .rounding(Rounding::same(5.0));
@@ -1142,7 +1149,7 @@ pub fn shortcut_recorder_button(
     };
     let btn = egui::Button::new(
         RichText::new(text)
-            .font(FontId::monospace(11.5))
+            .font(FontId::monospace(12.0))
             .strong()
             .color(fg),
     )
@@ -1445,7 +1452,7 @@ fn danger_button_colors(enabled: bool, hovered: bool, active: bool) -> (Color32,
 pub fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let p = palette();
     let clean = sanitize_ui_text(label);
-    let galley = egui::WidgetText::from(RichText::new(clean).size(12.0).strong()).into_galley(
+    let galley = egui::WidgetText::from(RichText::new(clean).size(12.5).strong()).into_galley(
         ui,
         Some(egui::TextWrapMode::Extend),
         f32::INFINITY,
@@ -1453,7 +1460,7 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     );
     let desired = egui::vec2(
         (galley.size().x + 22.0).ceil(),
-        (galley.size().y + 11.0).max(26.0).ceil(),
+        (galley.size().y + 11.0).max(27.0).ceil(),
     );
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
     if resp.hovered() {
@@ -1518,7 +1525,7 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
         (false, trimmed)
     };
 
-    let galley = egui::WidgetText::from(RichText::new(text_part).size(12.0).strong()).into_galley(
+    let galley = egui::WidgetText::from(RichText::new(text_part).size(12.5).strong()).into_galley(
         ui,
         Some(egui::TextWrapMode::Extend),
         f32::INFINITY,
@@ -1528,7 +1535,7 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let content_w = icon_w + galley.size().x;
     let desired = egui::vec2(
         (content_w + 20.0).ceil(),
-        (galley.size().y + 11.0).max(26.0).ceil(),
+        (galley.size().y + 11.0).max(27.0).ceil(),
     );
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
     if resp.hovered() {
@@ -1617,7 +1624,7 @@ pub fn danger_button_enabled(ui: &mut egui::Ui, enabled: bool, label: &str) -> e
         return resp;
     }
 
-    let galley = egui::WidgetText::from(RichText::new(text_part).size(12.0).strong()).into_galley(
+    let galley = egui::WidgetText::from(RichText::new(text_part).size(12.5).strong()).into_galley(
         ui,
         Some(egui::TextWrapMode::Extend),
         f32::INFINITY,
@@ -1635,7 +1642,7 @@ pub fn danger_button_enabled(ui: &mut egui::Ui, enabled: bool, label: &str) -> e
     };
     let desired = egui::vec2(
         (content_w + 22.0).ceil(),
-        (galley.size().y + 11.0).max(26.0).ceil(),
+        (galley.size().y + 11.0).max(27.0).ceil(),
     );
     let (rect, resp) = ui.allocate_exact_size(desired, sense);
     if enabled && resp.hovered() {
@@ -1684,7 +1691,7 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 /// Smooth borderless Quit App pill button with vector Power symbol (`⏻`) and label.
 pub fn quit_power_button(ui: &mut egui::Ui, size: egui::Vec2, label: &str) -> egui::Response {
     let clean = sanitize_ui_text(label);
-    let galley = egui::WidgetText::from(RichText::new(clean.trim()).size(12.0).strong())
+    let galley = egui::WidgetText::from(RichText::new(clean.trim()).size(12.5).strong())
         .into_galley(
             ui,
             Some(egui::TextWrapMode::Extend),
@@ -1766,13 +1773,18 @@ pub fn setting_row_split(
     right_ui: impl FnOnce(&mut egui::Ui),
     left_ui: impl FnOnce(&mut egui::Ui),
 ) {
-    let avail_w = ui.available_width();
+    let avail_w = ui.available_width().max(60.0);
     let row_h = ui.spacing().interact_size.y.max(24.0);
     ui.allocate_ui_with_layout(
         egui::vec2(avail_w, row_h),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
+            ui.set_max_width(avail_w);
+            let before_w = ui.available_width();
             right_ui(ui);
+            if ui.available_width() < before_w - 0.5 {
+                ui.add_space(6.0);
+            }
             let rem_w = ui.available_width().max(36.0);
             ui.allocate_ui_with_layout(
                 egui::vec2(rem_w, row_h),
@@ -1791,18 +1803,131 @@ pub fn setting_row_split(
 /// automatically reserving space for the `?` badge so neither the text nor the badge
 /// ever overflows into the right-side controls.
 pub fn label_with_tip(ui: &mut egui::Ui, text: impl Into<egui::RichText>, tooltip: &str) {
-    let reserve_for_tip = if tooltip.is_empty() {
-        0.0
-    } else {
-        18.0 + ui.spacing().item_spacing.x
+    let text = text.into();
+    let render_inline = |ui: &mut egui::Ui| {
+        let reserve_for_tip = if tooltip.is_empty() {
+            0.0
+        } else {
+            18.0 + ui.spacing().item_spacing.x
+        };
+        let max_lbl_w = (ui.available_width() - reserve_for_tip).max(24.0);
+        ui.scope(|ui| {
+            ui.set_max_width(max_lbl_w);
+            ui.add(egui::Label::new(text).wrap());
+        });
+        if !tooltip.is_empty() {
+            tip_badge(ui, tooltip);
+        }
     };
-    let max_lbl_w = (ui.available_width() - reserve_for_tip).max(24.0);
+    if ui.layout().is_vertical() {
+        ui.horizontal(render_inline);
+    } else {
+        render_inline(ui);
+    }
+}
+
+fn equal_framed_columns(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    gap: f32,
+    count: usize,
+    margin_x_total: f32,
+    make_frame: impl Fn() -> egui::Frame,
+    mut render_card: impl FnMut(usize, &mut egui::Ui),
+) -> Vec<Rect> {
+    if count == 0 {
+        return Vec::new();
+    }
+    let row_id = ui.make_persistent_id(id_salt);
+    let prev_max_h = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(row_id).unwrap_or(0.0));
+    let mut new_max_h: f32 = 0.0;
+    let mut card_rects = Vec::with_capacity(count);
+
     ui.scope(|ui| {
-        ui.set_max_width(max_lbl_w);
-        ui.add(egui::Label::new(text.into()).wrap());
+        ui.spacing_mut().item_spacing.x = gap;
+        ui.columns(count, |cols| {
+            for (idx, col) in cols.iter_mut().enumerate() {
+                let inner_w = (col.available_width() - margin_x_total).max(24.0);
+                let resp = make_frame().show(col, |card_ui| {
+                    card_ui.set_width(inner_w);
+                    card_ui.set_max_width(inner_w);
+                    render_card(idx, card_ui);
+                    // Measure natural content height BEFORE equalizing so cards can shrink cleanly.
+                    let top_y = card_ui.min_rect().top();
+                    let natural_h = card_ui.min_rect().height();
+                    new_max_h = new_max_h.max(natural_h);
+                    if prev_max_h > natural_h + 0.5 {
+                        card_ui.expand_to_include_y(top_y + prev_max_h);
+                    }
+                });
+                card_rects.push(resp.response.rect);
+            }
+        });
     });
-    if !tooltip.is_empty() {
-        tip_badge(ui, tooltip);
+
+    if new_max_h > 0.0 && (new_max_h - prev_max_h).abs() > 1.0 {
+        ui.ctx().data_mut(|d| d.insert_temp(row_id, new_max_h));
+        ui.ctx().request_repaint();
+    }
+
+    card_rects
+}
+
+/// Render `count` side-by-side `card_frame()` cards with locked column widths and synchronized equal heights.
+pub fn equal_card_columns(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    gap: f32,
+    count: usize,
+    render_card: impl FnMut(usize, &mut egui::Ui),
+) -> Vec<Rect> {
+    equal_framed_columns(ui, id_salt, gap, count, 28.0, card_frame, render_card)
+}
+
+/// Render `count` side-by-side `sub_card_frame()` boxes with locked column widths and synchronized equal heights.
+pub fn equal_sub_card_columns(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    gap: f32,
+    count: usize,
+    render_card: impl FnMut(usize, &mut egui::Ui),
+) -> Vec<Rect> {
+    equal_framed_columns(ui, id_salt, gap, count, 20.0, sub_card_frame, render_card)
+}
+
+/// Render two side-by-side columns separated by a generous horizontal `gap` and a crisp 1px vertical divider.
+pub fn two_columns_with_divider(
+    ui: &mut egui::Ui,
+    gap: f32,
+    mut render_col: impl FnMut(usize, &mut egui::Ui),
+) {
+    let p = palette();
+    let (div_x, div_top, div_bot) = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.columns(2, |cols| {
+                let col_w0 = cols[0].available_width().max(40.0);
+                cols[0].set_max_width(col_w0);
+                render_col(0, &mut cols[0]);
+
+                let col_w1 = cols[1].available_width().max(40.0);
+                cols[1].set_max_width(col_w1);
+                render_col(1, &mut cols[1]);
+
+                let x = cols[0].max_rect().right() + gap * 0.5;
+                let top = cols[0].min_rect().top().min(cols[1].min_rect().top()) + 2.0;
+                let bottom = cols[0].min_rect().bottom().max(cols[1].min_rect().bottom()) - 2.0;
+                (x, top, bottom)
+            })
+        })
+        .inner;
+    if div_bot > div_top {
+        ui.painter().line_segment(
+            [egui::pos2(div_x, div_top), egui::pos2(div_x, div_bot)],
+            Stroke::new(1.0_f32, p.border),
+        );
     }
 }
 
@@ -2581,5 +2706,109 @@ mod tests {
                 c
             );
         }
+    }
+
+    #[test]
+    fn test_equal_card_columns_and_label_with_tip_layout() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(load_macos_vietnamese_fonts());
+        apply_omni_theme(&ctx);
+
+        let mut tip_row_h = 0.0_f32;
+        let mut rects = Vec::new();
+        let mut repaint_delays = Vec::new();
+
+        for _frame in 0..3 {
+            let raw = egui::RawInput {
+                max_texture_side: Some(1024),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    card_frame().show(ui, |ui| {
+                        let r = ui
+                            .scope(|ui| {
+                                label_with_tip(
+                                    ui,
+                                    RichText::new("🚀 Tính năng & Phím tắt Toàn cục")
+                                        .size(14.0)
+                                        .strong(),
+                                    "Tooltip verification",
+                                );
+                            })
+                            .response;
+                        tip_row_h = r.rect.height();
+                    });
+
+                    ui.add_space(10.0);
+
+                    rects = equal_card_columns(ui, "test_eq_cols", 14.0, 3, |idx, ui| {
+                        if idx == 0 {
+                            ui.add_space(120.0);
+                            ui.label("Tall card");
+                        } else {
+                            ui.label("Short card");
+                        }
+                    });
+                });
+            });
+            let delay = out
+                .viewport_output
+                .values()
+                .map(|v| v.repaint_delay)
+                .min()
+                .unwrap_or(std::time::Duration::MAX);
+            repaint_delays.push(delay);
+        }
+
+        assert!(
+            tip_row_h <= 34.0,
+            "Expected label_with_tip inside vertical card_frame to remain on 1 horizontal row (<= 34px), got {}",
+            tip_row_h
+        );
+        assert_eq!(rects.len(), 3);
+        assert!(
+            (rects[0].height() - rects[1].height()).abs() <= 1.0
+                && (rects[0].height() - rects[2].height()).abs() <= 1.0,
+            "Expected equalized card column heights, got {:?}",
+            rects.iter().map(|r| r.height()).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            repaint_delays[2],
+            std::time::Duration::MAX,
+            "Expected steady frame 3 not to request an infinite repaint loop, got {:?}",
+            repaint_delays
+        );
+    }
+
+    #[test]
+    fn test_skip_update_version_suppresses_until_newer_release() {
+        let orig_cfg = core_input::get_input_config();
+        let mut dash = crate::gpu_ui::dashboard::DashboardState::new();
+        dash.input_cfg.auto_check_updates = true;
+        dash.skip_update_version("2.9.0");
+
+        let persisted = core_input::get_input_config();
+        let _ = core_input::update_input_config(orig_cfg);
+
+        assert_eq!(dash.input_cfg.skipped_update_version, "2.9.0");
+        assert_eq!(persisted.skipped_update_version, "2.9.0");
+        assert!(dash.dismissed_update_banner);
+
+        let should_notify = |latest: &str| {
+            dash.input_cfg.auto_check_updates && dash.input_cfg.skipped_update_version != latest
+        };
+        assert!(
+            !should_notify("2.9.0"),
+            "Skipped version 2.9.0 must remain suppressed"
+        );
+        assert!(
+            should_notify("2.10.0"),
+            "Newer version 2.10.0 must not be suppressed by skip of 2.9.0"
+        );
     }
 }

@@ -390,7 +390,7 @@ impl DashboardState {
                                     |ui| {
                                         ui.label(
                                             RichText::new("120 FPS • Cubic-Out")
-                                                .font(FontId::monospace(10.5))
+                                                .font(FontId::monospace(11.5))
                                                 .color(Color32::from_rgb(16, 185, 129)),
                                         );
                                     },
@@ -1091,7 +1091,7 @@ impl DashboardState {
                         );
                         ui.label(
                             RichText::new(format!("({})", bundle_id_disp))
-                                .font(FontId::monospace(11.0))
+                                .font(FontId::monospace(11.5))
                                 .color(p.text_muted),
                         );
                     },
@@ -1331,7 +1331,7 @@ impl DashboardState {
                 |ui| {
                     ui.label(
                         RichText::new(format!("{} px", self.input_cfg.scroll_step_px))
-                            .font(FontId::monospace(11.5))
+                            .font(FontId::monospace(12.0))
                             .strong()
                             .color(p.accent_text),
                     );
@@ -1340,7 +1340,7 @@ impl DashboardState {
                     label_with_tip(
                         ui,
                         RichText::new(tr("📏 Step Distance", "📏 Quãng đường mỗi nấc"))
-                            .size(12.0)
+                            .size(12.5)
                             .strong(),
                         "",
                     );
@@ -1370,7 +1370,7 @@ impl DashboardState {
                 |ui| {
                     ui.label(
                         RichText::new(format!("{} ms", self.input_cfg.scroll_duration_ms))
-                            .font(FontId::monospace(11.5))
+                            .font(FontId::monospace(12.0))
                             .strong()
                             .color(p.accent_text),
                     );
@@ -1379,7 +1379,7 @@ impl DashboardState {
                     label_with_tip(
                         ui,
                         RichText::new(tr("⏱ Glide Duration", "⏱ Thời gian lướt"))
-                            .size(12.0)
+                            .size(12.5)
                             .strong(),
                         "",
                     );
@@ -1409,7 +1409,7 @@ impl DashboardState {
                 |ui| {
                     ui.label(
                         RichText::new(format!("{:.1}x", self.input_cfg.scroll_acceleration))
-                            .font(FontId::monospace(11.5))
+                            .font(FontId::monospace(12.0))
                             .strong()
                             .color(p.accent_text),
                     );
@@ -1418,7 +1418,7 @@ impl DashboardState {
                     label_with_tip(
                         ui,
                         RichText::new(tr("🚀 Acceleration", "🚀 Hệ số Gia tốc"))
-                            .size(12.0)
+                            .size(12.5)
                             .strong(),
                         "",
                     );

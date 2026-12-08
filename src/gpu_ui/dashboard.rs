@@ -1,10 +1,11 @@
 use crate::events::AppUserEvent;
 use crate::gpu_ui::{
-    badge_pill, card_frame, danger_button, draw_window_layout_icon, format_bytes,
-    nav_sidebar_button, palette, pill_tab_button, pill_tabs_frame, primary_button,
-    progress_bar_styled, render_floating_toast, sanitize_ui_text, secondary_button,
-    setting_row_split, shortcut_recorder_button, sub_card_frame, thin_divider, tip_badge,
-    toggle_switch, truncated_name_label, NavIconKind,
+    badge_pill, card_frame, danger_button, draw_window_layout_icon, equal_card_columns,
+    equal_sub_card_columns, format_bytes, label_with_tip, nav_sidebar_button, palette,
+    pill_tab_button, pill_tabs_frame, primary_button, progress_bar_styled, render_floating_toast,
+    sanitize_ui_text, secondary_button, setting_row_split, shortcut_recorder_button,
+    shorten_middle, sub_card_frame, thin_divider, tip_badge, toggle_switch, truncated_name_label,
+    NavIconKind,
 };
 use crate::i18n::{
     is_light_theme, is_vi, set_lang, set_theme, tr, translate_audio_kind, translate_power_source,
@@ -200,7 +201,10 @@ pub struct DashboardState {
     pub update_result: Arc<Mutex<Option<UpdateCheckResult>>>,
     pub update_checking: Arc<Mutex<bool>>,
     pub update_installing: Arc<Mutex<bool>>,
+    pub update_install_error: Arc<Mutex<Option<String>>>,
     pub confirm_install_update: bool,
+    pub dismissed_update_banner: bool,
+    pub notified_update_toast: bool,
 }
 
 impl DashboardState {
@@ -285,7 +289,10 @@ impl DashboardState {
             update_result: Arc::new(Mutex::new(None)),
             update_checking: Arc::new(Mutex::new(false)),
             update_installing: Arc::new(Mutex::new(false)),
+            update_install_error: Arc::new(Mutex::new(None)),
             confirm_install_update: false,
+            dismissed_update_banner: false,
+            notified_update_toast: false,
         };
 
         if this.input_cfg.auto_check_updates {
@@ -297,6 +304,26 @@ impl DashboardState {
 
     pub fn show_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((sanitize_ui_text(&msg.into()), Instant::now()));
+    }
+
+    /// Persist a skipped update version so notifications/banner stay quiet until a newer version releases.
+    pub fn skip_update_version(&mut self, version: &str) {
+        self.input_cfg.skipped_update_version = version.to_string();
+        self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+        self.dismissed_update_banner = true;
+        self.confirm_install_update = false;
+        let msg = if is_vi() {
+            format!(
+                "📌 Đã bỏ qua thông báo bản v{} và giữ nguyên phiên bản hiện tại.",
+                version
+            )
+        } else {
+            format!(
+                "📌 Skipped notification for v{} and kept current version.",
+                version
+            )
+        };
+        self.show_toast(msg);
     }
 
     pub fn switch_tab(&mut self, tab: DashboardTab) {
@@ -401,6 +428,7 @@ impl DashboardState {
         }
         if manual {
             self.confirm_install_update = false;
+            *self.update_install_error.lock().unwrap() = None;
         }
         let res_arc = self.update_result.clone();
         let chk_arc = self.update_checking.clone();
@@ -465,7 +493,7 @@ impl DashboardState {
                             badge_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             "M",
-                            FontId::proportional(13.5),
+                            FontId::proportional(14.0),
                             Color32::WHITE,
                         );
                     }
@@ -473,13 +501,13 @@ impl DashboardState {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         ui.label(
                             RichText::new("Mac Omni")
-                                .size(14.5)
+                                .size(15.0)
                                 .strong()
                                 .color(p.text_primary),
                         );
                         ui.label(
                             RichText::new(format!("v{} • Metal GPU", CURRENT_VERSION))
-                                .size(10.5)
+                                .size(11.5)
                                 .color(p.text_muted),
                         );
                     });
@@ -610,20 +638,24 @@ impl DashboardState {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let half_w = ((ui.available_width() - 6.0) * 0.5).max(76.0);
 
-                    let upd_ver = self
-                        .update_result
-                        .lock()
-                        .unwrap()
-                        .as_ref()
-                        .and_then(|r| {
-                            if r.has_update
-                                && r.latest_version != self.input_cfg.skipped_update_version
-                            {
-                                Some(r.latest_version.clone())
-                            } else {
-                                None
-                            }
-                        });
+                    let upd_ver = if self.input_cfg.auto_check_updates {
+                        self.update_result
+                            .lock()
+                            .unwrap()
+                            .as_ref()
+                            .and_then(|r| {
+                                if r.ok
+                                    && r.has_update
+                                    && r.latest_version != self.input_cfg.skipped_update_version
+                                {
+                                    Some(r.latest_version.clone())
+                                } else {
+                                    None
+                                }
+                            })
+                    } else {
+                        None
+                    };
 
                     if let Some(ver) = upd_ver {
                         let btn = egui::Button::new(
@@ -717,6 +749,118 @@ impl DashboardState {
                             });
                         });
                     ui.add_space(6.0);
+                }
+
+                // User-Controlled Update Notification Banner (Never auto-updates without confirmation)
+                let pending_banner_info = if self.input_cfg.auto_check_updates {
+                    self.update_result
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .and_then(|r| {
+                            if r.ok
+                                && r.has_update
+                                && self.input_cfg.skipped_update_version != r.latest_version
+                            {
+                                Some((r.latest_version.clone(), r.current_version.clone()))
+                            } else {
+                                None
+                            }
+                        })
+                } else {
+                    None
+                };
+                if let Some((latest_ver, current_ver)) = pending_banner_info {
+                    if !self.notified_update_toast {
+                        self.notified_update_toast = true;
+                        let msg = if is_vi() {
+                            format!(
+                                "🔔 Đã có phiên bản mới v{}! Bạn có thể xem chi tiết và chủ động cập nhật khi sẵn sàng.",
+                                latest_ver
+                            )
+                        } else {
+                            format!(
+                                "🔔 New version v{} is available! Review and update whenever you're ready.",
+                                latest_ver
+                            )
+                        };
+                        self.show_toast(msg);
+                    }
+                    if !self.dismissed_update_banner {
+                        let mut click_view = false;
+                        let mut click_skip = false;
+                        let mut click_later = false;
+                        egui::Frame::none()
+                            .fill(p.accent_soft)
+                            .stroke(Stroke::new(1.0_f32, p.accent_border))
+                            .rounding(Rounding::same(10.0))
+                            .inner_margin(Margin::symmetric(14.0, 10.0))
+                            .show(ui, |ui| {
+                                setting_row_split(
+                                    ui,
+                                    |ui| {
+                                        if secondary_button(ui, tr("⏰ Later", "⏰ Để sau")).clicked()
+                                        {
+                                            click_later = true;
+                                        }
+                                        let skip_lbl = if is_vi() {
+                                            format!("📌 Bỏ qua bản v{}", latest_ver)
+                                        } else {
+                                            format!("📌 Skip v{}", latest_ver)
+                                        };
+                                        if secondary_button(ui, &skip_lbl).clicked() {
+                                            click_skip = true;
+                                        }
+                                        if primary_button(
+                                            ui,
+                                            tr("📋 View Details & Update", "📋 Xem chi tiết & Cập nhật"),
+                                        )
+                                        .clicked()
+                                        {
+                                            click_view = true;
+                                        }
+                                    },
+                                    |ui| {
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            let title = if is_vi() {
+                                                format!(
+                                                    "🔔 Đã có phiên bản mới v{} (Bạn đang dùng v{})",
+                                                    latest_ver, current_ver
+                                                )
+                                            } else {
+                                                format!(
+                                                    "🔔 New version v{} available (Current: v{})",
+                                                    latest_ver, current_ver
+                                                )
+                                            };
+                                            ui.label(
+                                                RichText::new(title)
+                                                    .size(13.0)
+                                                    .strong()
+                                                    .color(p.accent_text),
+                                            );
+                                            ui.label(
+                                                RichText::new(tr(
+                                                    "The app never updates automatically. Review release notes and choose to update or skip.",
+                                                    "Ứng dụng không tự động cập nhật. Bạn có thể xem chi tiết và chủ động chọn cập nhật hoặc bỏ qua.",
+                                                ))
+                                                .size(11.5)
+                                                .color(p.text_secondary),
+                                            );
+                                        });
+                                    },
+                                );
+                            });
+                        if click_view {
+                            self.show_about_modal = true;
+                        } else if click_skip {
+                            self.skip_update_version(&latest_ver);
+                        } else if click_later {
+                            self.dismissed_update_banner = true;
+                        }
+                        ui.add_space(10.0);
+                    }
                 }
 
                 ScrollArea::vertical()
@@ -1063,7 +1207,7 @@ impl DashboardState {
                                             "{:.0}%",
                                             (disp.brightness * 100.0).round()
                                         ))
-                                        .font(FontId::monospace(11.5))
+                                        .font(FontId::monospace(12.0))
                                         .strong()
                                         .color(p.accent_text),
                                     );
@@ -1086,7 +1230,7 @@ impl DashboardState {
                         cols[1].horizontal(|ui| {
                             ui.label(
                                 RichText::new(tr("🔅 Extra Dimming", "🔅 Làm tối thêm"))
-                                    .size(11.5)
+                                    .size(12.0)
                                     .color(p.text_secondary),
                             );
                             ui.with_layout(
@@ -1097,7 +1241,7 @@ impl DashboardState {
                                             "{:.0}%",
                                             (disp.software_dimming * 100.0).round()
                                         ))
-                                        .font(FontId::monospace(11.5))
+                                        .font(FontId::monospace(12.0))
                                         .strong()
                                         .color(p.accent_text),
                                     );
@@ -1124,7 +1268,7 @@ impl DashboardState {
                         cols[2].horizontal(|ui| {
                             ui.label(
                                 RichText::new(tr("🌅 Warmth (Night Shift)", "🌅 Độ ấm màu (Night Shift)"))
-                                    .size(11.5)
+                                    .size(12.0)
                                     .color(p.text_secondary),
                             );
                             ui.with_layout(
@@ -1135,7 +1279,7 @@ impl DashboardState {
                                             "{:.0}%",
                                             (disp.warmth * 100.0).round()
                                         ))
-                                        .font(FontId::monospace(11.5))
+                                        .font(FontId::monospace(12.0))
                                         .strong()
                                         .color(p.warning),
                                     );
@@ -1575,307 +1719,669 @@ impl DashboardState {
         ui.add_space(4.0);
 
         if self.hw_subtab == HardwareSubTab::Overview {
-            // Row 1: 3 Primary Cards (CPU | GPU | RAM)
-            ui.columns(3, |cols| {
-                // Card 1: CPU
-                card_frame().show(&mut cols[0], |ui| {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label(RichText::new("CPU").size(13.5).strong());
+            let mut render_row1_card = |idx: usize, ui: &mut egui::Ui| match idx {
+                0 => {
+                    // Card 1: CPU
+                    let temp_col = if hw.temperatures.cpu_temp_c >= 80.0 {
+                        p.danger
+                    } else if hw.temperatures.cpu_temp_c >= 65.0 {
+                        p.warning
+                    } else {
+                        p.success
+                    };
+                    setting_row_split(
+                        ui,
+                        |ui| {
+                            badge_pill(
+                                ui,
+                                &format!("🌡 {:.1}°C", hw.temperatures.cpu_temp_c),
+                                temp_col,
+                                p.bg_input,
+                            );
+                        },
+                        |ui| {
+                            ui.label(RichText::new("⚡ CPU").size(13.5).strong());
+                        },
+                    );
+                    setting_row_split(
+                        ui,
+                        |ui| {
                             ui.label(
                                 RichText::new(format!(
-                                    "{} ({} {})",
-                                    hw.cpu_brand,
+                                    "{} • {} {}",
+                                    shorten_middle(&hw.cpu_brand, 16),
                                     hw.cpu_cores,
                                     tr("cores", "nhân")
                                 ))
-                                .size(11.0)
+                                .size(11.5)
                                 .color(p.text_muted),
                             );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        },
+                        |ui| {
+                            ui.label(
+                                RichText::new(format!("{:.1}%", hw.cpu_usage_percent))
+                                    .size(21.0)
+                                    .strong()
+                                    .color(p.text_primary),
+                            );
+                        },
+                    );
+                    let cpu_fill = if hw.cpu_usage_percent >= 80.0 {
+                        p.danger
+                    } else if hw.cpu_usage_percent >= 60.0 {
+                        p.warning
+                    } else {
+                        p.accent
+                    };
+                    progress_bar_styled(ui, hw.cpu_usage_percent / 100.0, cpu_fill, 6.0);
+                    ui.add_space(6.0);
+                    sub_card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_min_height(56.0);
+                        let cores = if hw.per_core_usage.is_empty() {
+                            vec![0.0_f32; hw.cpu_cores.clamp(1, 16)]
+                        } else {
+                            hw.per_core_usage.clone()
+                        };
+                        let peak = cores.iter().copied().fold(0.0_f32, f32::max);
+                        setting_row_split(
+                            ui,
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {:.0}%",
+                                        tr("Peak", "Đỉnh"),
+                                        peak
+                                    ))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.text_primary),
+                                );
+                            },
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{} ({})",
+                                        tr("Per-core load", "Tải từng nhân"),
+                                        cores.len()
+                                    ))
+                                    .size(11.0)
+                                    .color(p.text_muted),
+                                );
+                            },
+                        );
+                        ui.add_space(2.0);
+                        let area_w = ui.available_width().max(40.0);
+                        let (rect, resp) =
+                            ui.allocate_exact_size(egui::vec2(area_w, 24.0), Sense::hover());
+                        if ui.is_rect_visible(rect) {
+                            let n = cores.len().max(1);
+                            let gap = 2.5_f32;
+                            let bar_w =
+                                ((rect.width() - gap * (n.saturating_sub(1) as f32)) / (n as f32))
+                                    .max(2.0);
+                            let ptr = ui.input(|i| i.pointer.hover_pos());
+                            let mut hovered_core: Option<(usize, f32)> = None;
+                            for (c_idx, &pct) in cores.iter().enumerate() {
+                                let x0 = rect.left() + (c_idx as f32) * (bar_w + gap);
+                                let track = egui::Rect::from_min_size(
+                                    egui::pos2(x0, rect.top()),
+                                    egui::vec2(bar_w, rect.height()),
+                                );
+                                ui.painter().rect_filled(
+                                    track,
+                                    Rounding::same(2.5),
+                                    p.bg_card_hover,
+                                );
+                                let h = rect.height() * (pct / 100.0).clamp(0.08, 1.0);
+                                let fill_rect = egui::Rect::from_min_max(
+                                    egui::pos2(x0, rect.bottom() - h),
+                                    egui::pos2(x0 + bar_w, rect.bottom()),
+                                );
+                                let bar_col = if pct >= 80.0 {
+                                    p.danger
+                                } else if pct >= 50.0 {
+                                    p.warning
+                                } else {
+                                    p.accent
+                                };
+                                ui.painter()
+                                    .rect_filled(fill_rect, Rounding::same(2.5), bar_col);
+                                if let Some(pos) = ptr {
+                                    if track.contains(pos) {
+                                        hovered_core = Some((c_idx, pct));
+                                    }
+                                }
+                            }
+                            if let Some((c_idx, pct)) = hovered_core {
+                                resp.on_hover_text(format!("Core {}: {:.1}%", c_idx + 1, pct));
+                            }
+                        }
+                    });
+                }
+                1 => {
+                    // Card 2: GPU
+                    let gpu_temp = if hw.gpu.temp_c > 0.0 {
+                        hw.gpu.temp_c
+                    } else {
+                        hw.temperatures.gpu_temp_c
+                    };
+                    let gpu_temp_col = if gpu_temp >= 80.0 {
+                        p.danger
+                    } else if gpu_temp >= 65.0 {
+                        p.warning
+                    } else {
+                        p.success
+                    };
+                    setting_row_split(
+                        ui,
+                        |ui| {
                             badge_pill(
                                 ui,
-                                &format!("{:.1}°C", hw.temperatures.cpu_temp_c),
-                                if hw.temperatures.cpu_temp_c >= 80.0 {
+                                &format!("🌡 {:.1}°C", gpu_temp),
+                                gpu_temp_col,
+                                p.bg_input,
+                            );
+                        },
+                        |ui| {
+                            label_with_tip(
+                                ui,
+                                RichText::new("🎮 GPU").size(13.5).strong(),
+                                tr(
+                                    "Apple Silicon GPU utilization and Unified VRAM usage.",
+                                    "Tải GPU Apple Silicon và dung lượng VRAM dùng chung (Unified Memory).",
+                                ),
+                            );
+                        },
+                    );
+                    setting_row_split(
+                        ui,
+                        |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} {} • Metal",
+                                    hw.gpu.cores.max(1),
+                                    tr("cores", "nhân")
+                                ))
+                                .size(11.5)
+                                .color(p.text_muted),
+                            );
+                        },
+                        |ui| {
+                            ui.label(
+                                RichText::new(format!("{:.1}%", hw.gpu.usage_percent))
+                                    .size(21.0)
+                                    .strong()
+                                    .color(p.text_primary),
+                            );
+                        },
+                    );
+                    let gpu_fill = if hw.gpu.usage_percent >= 85.0 {
+                        p.danger
+                    } else if hw.gpu.usage_percent >= 60.0 {
+                        p.warning
+                    } else {
+                        p.success
+                    };
+                    progress_bar_styled(ui, hw.gpu.usage_percent / 100.0, gpu_fill, 6.0);
+                    ui.add_space(6.0);
+                    sub_card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_min_height(56.0);
+                        setting_row_split(
+                            ui,
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "VRAM {}",
+                                        format_bytes(hw.gpu.in_use_memory_bytes)
+                                    ))
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.accent_text),
+                                );
+                            },
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "Render {:.0}% • Tiler {:.0}%",
+                                        hw.gpu.renderer_percent, hw.gpu.tiler_percent
+                                    ))
+                                    .size(11.0)
+                                    .color(p.text_muted),
+                                );
+                            },
+                        );
+                        let vram_max = hw
+                            .gpu
+                            .max_recommended_memory_bytes
+                            .max(hw.total_memory_bytes)
+                            .max(1);
+                        let vram_frac = (hw.gpu.in_use_memory_bytes as f32) / (vram_max as f32);
+                        ui.add_space(2.0);
+                        progress_bar_styled(ui, vram_frac, p.accent, 5.0);
+                        ui.add_space(2.0);
+                        setting_row_split(
+                            ui,
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {}",
+                                        tr("Max", "Tối đa"),
+                                        format_bytes(vram_max)
+                                    ))
+                                    .size(10.5)
+                                    .color(p.text_muted),
+                                );
+                            },
+                            |ui| {
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {}",
+                                        tr("Alloc", "Đã cấp"),
+                                        format_bytes(hw.gpu.alloc_memory_bytes)
+                                    ))
+                                    .size(10.5)
+                                    .color(p.text_muted),
+                                );
+                            },
+                        );
+                    });
+                }
+                _ => {
+                    // Card 3: RAM
+                    let high_mem = hw.memory_usage_percent > 85.0;
+                    setting_row_split(
+                        ui,
+                        |ui| {
+                            badge_pill(
+                                ui,
+                                if high_mem {
+                                    tr("⚠ High Pressure", "⚠ Áp lực cao")
+                                } else {
+                                    tr("✓ Healthy", "✓ Ổn định")
+                                },
+                                if high_mem { p.warning } else { p.success },
+                                if high_mem {
+                                    p.warning_soft
+                                } else {
+                                    p.success_soft
+                                },
+                            );
+                        },
+                        |ui| {
+                            ui.label(RichText::new("🧠 RAM").size(13.5).strong());
+                        },
+                    );
+                    setting_row_split(
+                        ui,
+                        |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{} / {}",
+                                    format_bytes(hw.used_memory_bytes),
+                                    format_bytes(hw.total_memory_bytes)
+                                ))
+                                .size(11.5)
+                                .color(p.text_muted),
+                            );
+                        },
+                        |ui| {
+                            ui.label(
+                                RichText::new(format!("{:.1}%", hw.memory_usage_percent))
+                                    .size(21.0)
+                                    .strong()
+                                    .color(p.text_primary),
+                            );
+                        },
+                    );
+                    let mem_fill = if hw.memory_usage_percent >= 88.0 {
+                        p.danger
+                    } else if hw.memory_usage_percent >= 75.0 {
+                        p.warning
+                    } else {
+                        p.accent
+                    };
+                    progress_bar_styled(ui, hw.memory_usage_percent / 100.0, mem_fill, 6.0);
+                    ui.add_space(6.0);
+                    sub_card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_min_height(56.0);
+                        ui.add_space(6.0);
+                        ui.columns(3, |rcols| {
+                            rcols[0].vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(tr("Used", "Đang dùng"))
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format_bytes(hw.used_memory_bytes))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.accent_text),
+                                );
+                            });
+                            rcols[1].vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(tr("Available", "Khả dụng"))
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format_bytes(hw.available_memory_bytes))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.success),
+                                );
+                            });
+                            rcols[2].vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("Swap").size(10.5).color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format_bytes(hw.used_swap_bytes))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.text_primary),
+                                );
+                            });
+                        });
+                    });
+                }
+            };
+
+            if ui.available_width() >= 780.0 {
+                equal_card_columns(ui, "hw_overview_row1", 12.0, 3, &mut render_row1_card);
+            } else {
+                for idx in 0..3 {
+                    card_frame().show(ui, |ui| render_row1_card(idx, ui));
+                    if idx < 2 {
+                        ui.add_space(10.0);
+                    }
+                }
+            }
+
+            ui.add_space(10.0);
+
+            // Row 2: 3 Symmetrical Secondary Cards (Thermal & Power | SSD Storage | Network I/O)
+            let mut toggle_sensors = false;
+            let mut render_row2_card = |idx: usize, ui: &mut egui::Ui| match idx {
+                0 => {
+                    // Card 4: Thermal & Power
+                    setting_row_split(
+                        ui,
+                        |ui| {
+                            let toggle_lbl = if self.hw_show_all_sensors {
+                                tr("Sensors ▲", "Ẩn cảm biến ▲")
+                            } else {
+                                tr("Sensors ▼", "Cảm biến ▼")
+                            };
+                            if secondary_button(ui, toggle_lbl).clicked() {
+                                toggle_sensors = true;
+                            }
+                        },
+                        |ui| {
+                            ui.label(
+                                RichText::new(tr("🌡 Thermal & Power", "🌡 Nhiệt độ & Nguồn"))
+                                    .size(13.5)
+                                    .strong(),
+                            );
+                        },
+                    );
+                    ui.add_space(6.0);
+                    equal_sub_card_columns(ui, "hw_thermal_3box", 6.0, 3, |s_idx, ui| {
+                        ui.vertical_centered(|ui| match s_idx {
+                            0 => {
+                                let c_col = if hw.temperatures.cpu_temp_c >= 80.0 {
                                     p.danger
                                 } else if hw.temperatures.cpu_temp_c >= 65.0 {
                                     p.warning
                                 } else {
                                     p.success
-                                },
-                                p.bg_input,
-                            );
-                        });
-                    });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!("{:.1}%", hw.cpu_usage_percent))
-                            .size(21.0)
-                            .strong()
-                            .color(p.text_primary),
-                    );
-                    progress_bar_styled(ui, hw.cpu_usage_percent / 100.0, p.accent, 6.0);
-                    ui.add_space(6.0);
-                    ui.columns(4, |core_cols| {
-                        for (idx, &u) in hw.per_core_usage.iter().take(12).enumerate() {
-                            let col = &mut core_cols[idx % 4];
-                            let core_fg = if u >= 75.0 {
-                                p.danger
-                            } else if u >= 40.0 {
-                                p.warning
-                            } else {
-                                p.text_secondary
-                            };
-                            let w = col.available_width();
-                            col.add_sized(
-                                [w, 20.0],
-                                egui::Button::new(
-                                    RichText::new(format!("C{} {:.0}%", idx + 1, u))
-                                        .font(FontId::monospace(11.0))
+                                };
+                                ui.label(
+                                    RichText::new("CPU SoC")
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{:.1}°C", hw.temperatures.cpu_temp_c))
+                                        .size(13.5)
                                         .strong()
-                                        .color(core_fg),
-                                )
-                                .fill(p.bg_input)
-                                .stroke(Stroke::new(1.0_f32, p.border))
-                                .rounding(Rounding::same(5.0))
-                                .sense(Sense::hover()),
-                            );
-                        }
-                    });
-                });
-
-                // Card 2: GPU
-                card_frame().show(&mut cols[1], |ui| {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label(RichText::new("GPU").size(13.5).strong());
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} ({} {})",
-                                    hw.gpu.name,
-                                    hw.gpu.cores,
-                                    tr("cores", "nhân")
-                                ))
-                                .size(11.0)
-                                .color(p.text_muted),
-                            );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            badge_pill(
-                                ui,
-                                &format!("{:.1}°C", hw.gpu.temp_c),
-                                p.success,
-                                p.bg_input,
-                            );
-                        });
-                    });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!("{:.1}%", hw.gpu.usage_percent))
-                            .size(21.0)
-                            .strong()
-                            .color(p.text_primary),
-                    );
-                    progress_bar_styled(ui, hw.gpu.usage_percent / 100.0, p.success, 6.0);
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "Render {:.0}% • Tiler {:.0}% • VRAM {} / {}",
-                            hw.gpu.renderer_percent,
-                            hw.gpu.tiler_percent,
-                            format_bytes(hw.gpu.in_use_memory_bytes),
-                            format_bytes(hw.gpu.max_recommended_memory_bytes)
-                        ))
-                        .size(10.5)
-                        .color(p.text_muted),
-                    );
-                });
-
-                // Card 3: RAM
-                card_frame().show(&mut cols[2], |ui| {
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.label(RichText::new("RAM").size(13.5).strong());
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} {}",
-                                    format_bytes(hw.total_memory_bytes),
-                                    tr("Unified", "Thống nhất")
-                                ))
-                                .size(11.0)
-                                .color(p.text_muted),
-                            );
-                        });
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            badge_pill(
-                                ui,
-                                &format!("Swap {}", format_bytes(hw.used_swap_bytes)),
-                                p.text_secondary,
-                                p.bg_input,
-                            );
+                                        .color(c_col),
+                                );
+                            }
+                            1 => {
+                                let g_temp = if hw.gpu.temp_c > 0.0 {
+                                    hw.gpu.temp_c
+                                } else {
+                                    hw.temperatures.gpu_temp_c
+                                };
+                                let g_col = if g_temp >= 80.0 {
+                                    p.danger
+                                } else if g_temp >= 65.0 {
+                                    p.warning
+                                } else {
+                                    p.success
+                                };
+                                ui.label(
+                                    RichText::new("GPU").size(10.5).color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{:.1}°C", g_temp))
+                                        .size(13.5)
+                                        .strong()
+                                        .color(g_col),
+                                );
+                            }
+                            _ => {
+                                if hw.battery.has_battery {
+                                    ui.label(
+                                        RichText::new(tr("Battery", "Pin"))
+                                            .size(10.5)
+                                            .color(p.text_muted),
+                                    );
+                                    let bat_txt = format!(
+                                        "{}%{}",
+                                        hw.battery.percentage,
+                                        if hw.battery.is_charging { " ⚡" } else { "" }
+                                    );
+                                    ui.label(
+                                        RichText::new(bat_txt)
+                                            .size(13.5)
+                                            .strong()
+                                            .color(p.success),
+                                    )
+                                    .on_hover_text(translate_power_source(
+                                        &hw.battery.power_source,
+                                    ));
+                                } else {
+                                    ui.label(
+                                        RichText::new(tr("Max Temp", "Đỉnh nhiệt"))
+                                            .size(10.5)
+                                            .color(p.text_muted),
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{:.1}°C",
+                                            hw.temperatures.max_temp_c
+                                        ))
+                                        .size(13.5)
+                                        .strong()
+                                        .color(p.warning),
+                                    );
+                                }
+                            }
                         });
                     });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!("{:.1}%", hw.memory_usage_percent))
-                            .size(21.0)
-                            .strong()
-                            .color(p.text_primary),
-                    );
-                    progress_bar_styled(ui, hw.memory_usage_percent / 100.0, p.accent, 6.0);
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "{}: {} • {}: {}",
-                            tr("Used", "Đang dùng"),
-                            format_bytes(hw.used_memory_bytes),
-                            tr("Free", "Trống"),
-                            format_bytes(hw.available_memory_bytes)
-                        ))
-                        .size(10.5)
-                        .color(p.text_muted),
-                    );
-                });
-            });
-
-            ui.add_space(8.0);
-
-            // Row 2: 3 Secondary Cards (Sensors & Battery | SSD Storage | Network I/O)
-            ui.columns(3, |cols| {
-                // Col 1: Thermal Sensors & Battery
-                card_frame().show(&mut cols[0], |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(tr("🌡 Thermal & Battery", "🌡 Nhiệt độ & Pin"))
-                                .size(13.0)
-                                .strong(),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            badge_pill(
-                                ui,
-                                &format!(
-                                    "{} {:.1}°C",
-                                    tr("Max", "Đỉnh"),
-                                    hw.temperatures.max_temp_c
-                                ),
-                                p.warning,
-                                p.warning_soft,
-                            );
-                        });
-                    });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "CPU: {:.1}°C  •  GPU: {:.1}°C",
-                            hw.temperatures.cpu_temp_c, hw.temperatures.gpu_temp_c
-                        ))
-                        .size(12.0)
-                        .color(p.text_secondary),
-                    );
-                    if hw.battery.has_battery {
-                        ui.label(
-                            RichText::new(format!(
-                                "🔋 {}% ({})",
-                                hw.battery.percentage,
-                                translate_power_source(&hw.battery.power_source)
-                            ))
-                            .size(12.0)
-                            .strong()
-                            .color(p.success),
-                        );
-                    }
-                    let toggle_lbl = if self.hw_show_all_sensors {
-                        tr("Hide sensors ▲", "Ẩn cảm biến ▲")
-                    } else {
-                        tr("All sensors ▼", "Xem cảm biến ▼")
-                    };
-                    if secondary_button(ui, toggle_lbl).clicked() {
-                        self.hw_show_all_sensors = !self.hw_show_all_sensors;
-                    }
-                });
-
-                // Col 2: SSD Storage
-                card_frame().show(&mut cols[1], |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(tr("💿 SSD Storage", "💿 Ổ cứng SSD"))
-                                .size(13.0)
-                                .strong(),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                }
+                1 => {
+                    // Card 5: SSD Storage
+                    setting_row_split(
+                        ui,
+                        |ui| {
                             badge_pill(
                                 ui,
                                 &format!("{:.1}%", hw.disk_usage_percent),
                                 p.accent_text,
                                 p.accent_soft,
                             );
+                        },
+                        |ui| {
+                            ui.label(
+                                RichText::new(tr("💿 SSD Storage", "💿 Ổ cứng SSD"))
+                                    .size(13.5)
+                                    .strong(),
+                            );
+                        },
+                    );
+                    ui.add_space(4.0);
+                    let disk_fill = if hw.disk_usage_percent >= 90.0 {
+                        p.danger
+                    } else if hw.disk_usage_percent >= 75.0 {
+                        p.warning
+                    } else {
+                        p.accent
+                    };
+                    progress_bar_styled(ui, hw.disk_usage_percent / 100.0, disk_fill, 6.0);
+                    ui.add_space(6.0);
+                    sub_card_frame().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.columns(3, |dcols| {
+                            dcols[0].vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(tr("Used", "Đã dùng"))
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format_bytes(hw.disk_used_bytes))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.text_primary),
+                                );
+                            });
+                            dcols[1].vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(tr("Free", "Còn trống"))
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format_bytes(hw.disk_available_bytes))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.success),
+                                );
+                            });
+                            dcols[2].vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(tr("Total", "Tổng"))
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format_bytes(hw.disk_total_bytes))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.text_secondary),
+                                );
+                            });
                         });
                     });
-                    ui.add_space(4.0);
-                    progress_bar_styled(ui, hw.disk_usage_percent / 100.0, p.accent, 6.0);
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "{}: {} / {}",
-                            tr("Used", "Đã dùng"),
-                            format_bytes(hw.disk_used_bytes),
-                            format_bytes(hw.disk_total_bytes)
-                        ))
-                        .size(11.5)
-                        .color(p.text_secondary),
+                }
+                _ => {
+                    // Card 6: Network I/O
+                    setting_row_split(
+                        ui,
+                        |ui| {
+                            badge_pill(
+                                ui,
+                                &format!("⏱ {}", format_uptime_compact(hw.uptime_seconds)),
+                                p.text_secondary,
+                                p.bg_input,
+                            );
+                        },
+                        |ui| {
+                            ui.label(
+                                RichText::new(tr("🌐 Network I/O", "🌐 Mạng (Network I/O)"))
+                                    .size(13.5)
+                                    .strong(),
+                            );
+                        },
                     );
-                    ui.label(
-                        RichText::new(format!(
-                            "{}: {}",
-                            tr("Available", "Còn trống"),
-                            format_bytes(hw.disk_available_bytes)
-                        ))
-                        .size(11.5)
-                        .color(p.success),
-                    );
-                });
+                    ui.add_space(6.0);
+                    equal_sub_card_columns(ui, "hw_net_2box", 8.0, 2, |n_idx, ui| {
+                        ui.vertical_centered(|ui| match n_idx {
+                            0 => {
+                                ui.label(
+                                    RichText::new(tr("⬇ Download", "⬇ Tải xuống"))
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}/s",
+                                        format_bytes(hw.net_rx_bytes_per_sec)
+                                    ))
+                                    .size(13.0)
+                                    .strong()
+                                    .color(p.success),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {}",
+                                        tr("Total", "Tổng"),
+                                        format_bytes(hw.net_total_rx_bytes)
+                                    ))
+                                    .size(10.5)
+                                    .color(p.text_muted),
+                                );
+                            }
+                            _ => {
+                                ui.label(
+                                    RichText::new(tr("⬆ Upload", "⬆ Tải lên"))
+                                        .size(10.5)
+                                        .color(p.text_muted),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}/s",
+                                        format_bytes(hw.net_tx_bytes_per_sec)
+                                    ))
+                                    .size(13.0)
+                                    .strong()
+                                    .color(p.accent_text),
+                                );
+                                ui.label(
+                                    RichText::new(format!(
+                                        "{}: {}",
+                                        tr("Total", "Tổng"),
+                                        format_bytes(hw.net_total_tx_bytes)
+                                    ))
+                                    .size(10.5)
+                                    .color(p.text_muted),
+                                );
+                            }
+                        });
+                    });
+                }
+            };
 
-                // Col 3: Network I/O
-                card_frame().show(&mut cols[2], |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(tr("🌐 Network I/O", "🌐 Mạng (Network I/O)"))
-                                .size(13.0)
-                                .strong(),
-                        );
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            badge_pill(ui, &hw.host_name, p.text_secondary, p.bg_input);
-                        });
-                    });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(format!(
-                            "⬇ {}: {}/s ({}: {})",
-                            tr("Download", "Tải xuống"),
-                            format_bytes(hw.net_rx_bytes_per_sec),
-                            tr("Total", "Tổng"),
-                            format_bytes(hw.net_total_rx_bytes)
-                        ))
-                        .size(11.5)
-                        .color(p.success),
-                    );
-                    ui.label(
-                        RichText::new(format!(
-                            "⬆ {}: {}/s ({}: {})",
-                            tr("Upload", "Tải lên"),
-                            format_bytes(hw.net_tx_bytes_per_sec),
-                            tr("Total", "Tổng"),
-                            format_bytes(hw.net_total_tx_bytes)
-                        ))
-                        .size(11.5)
-                        .color(p.accent_text),
-                    );
-                });
-            });
+            if ui.available_width() >= 780.0 {
+                equal_card_columns(ui, "hw_overview_row2", 12.0, 3, &mut render_row2_card);
+            } else {
+                for idx in 0..3 {
+                    card_frame().show(ui, |ui| render_row2_card(idx, ui));
+                    if idx < 2 {
+                        ui.add_space(10.0);
+                    }
+                }
+            }
+            if toggle_sensors {
+                self.hw_show_all_sensors = !self.hw_show_all_sensors;
+            }
 
             if self.hw_show_all_sensors && !hw.temperatures.sensors.is_empty() {
                 ui.add_space(8.0);
@@ -2702,23 +3208,40 @@ impl DashboardState {
     }
 
     // ========================================================================
-    // About & Self-Updater Modal
+    // About & Self-Updater Modal (User-Controlled — Parity with v2.2.1)
     // ========================================================================
     fn render_about_modal(&mut self, ctx: &egui::Context, proxy: &EventLoopProxy<AppUserEvent>) {
         let p = palette();
         let mut open = self.show_about_modal;
+
+        let checking_now = *self.update_checking.lock().unwrap();
+        let has_cached_upd = self.update_result.lock().unwrap().is_some();
+        if self.input_cfg.auto_check_updates && !checking_now && !has_cached_upd {
+            self.trigger_update_check_async(false);
+        }
+
+        let mut toggled_auto_chk: Option<bool> = None;
+        let mut do_manual_check = false;
+        let mut do_skip_ver: Option<String> = None;
+        let mut do_unskip = false;
+        let mut do_disable_checks: Option<String> = None;
+        let mut do_cancel_confirm = false;
+        let mut do_start_confirm = false;
+        let mut do_install: Option<(String, String)> = None;
 
         egui::Window::new(tr("ℹ About Mac Omni Tool", "ℹ Giới thiệu Mac Omni Tool"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .fixed_size(egui::vec2(500.0, 380.0))
+            .default_width(540.0)
+            .min_width(520.0)
             .show(ctx, |ui| {
+                ui.set_min_width(500.0);
                 ui.horizontal(|ui| {
                     if let Some(tex) = &self.app_icon_tex {
                         ui.add(
-                            egui::Image::new((tex.id(), egui::vec2(48.0, 48.0)))
+                            egui::Image::new((tex.id(), egui::vec2(46.0, 46.0)))
                                 .rounding(Rounding::same(10.0)),
                         );
                     }
@@ -2745,15 +3268,53 @@ impl DashboardState {
                 let checking = *self.update_checking.lock().unwrap();
                 let installing = *self.update_installing.lock().unwrap();
                 let upd_opt = self.update_result.lock().unwrap().clone();
+                let install_err_opt = self.update_install_error.lock().unwrap().clone();
 
                 sub_card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+
+                    // Header row: master auto-notification toggle + clear guarantee
+                    setting_row_split(
+                        ui,
+                        |ui| {
+                            let mut auto_chk = self.input_cfg.auto_check_updates;
+                            if toggle_switch(ui, &mut auto_chk).changed() {
+                                toggled_auto_chk = Some(auto_chk);
+                            }
+                        },
+                        |ui| {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.label(
+                                    RichText::new(tr(
+                                        "🔔 Software Update & Notifications (User-Controlled)",
+                                        "🔔 Kiểm Tra & Cập Nhật Phiên Bản (Chủ Động)",
+                                    ))
+                                    .size(12.5)
+                                    .strong()
+                                    .color(p.accent_text),
+                                );
+                                ui.label(
+                                    RichText::new(tr(
+                                        "Only notifies when a new release is out — never updates automatically without confirmation.",
+                                        "Chỉ thông báo khi có bản mới — tuyệt đối không tự động cập nhật khi chưa xác nhận.",
+                                    ))
+                                    .size(11.0)
+                                    .color(p.text_muted),
+                                );
+                            });
+                        },
+                    );
+
+                    thin_divider(ui);
+
                     if checking {
                         ui.label(
                             RichText::new(tr(
-                                "⏳ Checking GitHub for updates...",
-                                "⏳ Đang kiểm tra bản cập nhật trên GitHub...",
+                                "⏳ Checking GitHub Releases for new version...",
+                                "⏳ Đang kiểm tra phiên bản mới trên GitHub...",
                             ))
-                            .size(13.0),
+                            .size(12.5),
                         );
                         ctx.request_repaint_after(Duration::from_millis(200));
                     } else if installing {
@@ -2762,113 +3323,281 @@ impl DashboardState {
                                 "⏳ Downloading, verifying SHA-256 & installing update...",
                                 "⏳ Đang tải về, kiểm tra SHA-256 và cài đặt bản cập nhật...",
                             ))
-                            .size(13.0)
+                            .size(12.5)
                             .strong()
-                            .color(p.accent),
+                            .color(p.accent_text),
                         );
                         ctx.request_repaint_after(Duration::from_millis(200));
+                    } else if !self.input_cfg.auto_check_updates && upd_opt.is_none() {
+                        setting_row_split(
+                            ui,
+                            |ui| {
+                                if secondary_button(
+                                    ui,
+                                    tr("🔔 Turn On Notifications", "🔔 Bật thông báo cập nhật"),
+                                )
+                                .clicked()
+                                {
+                                    toggled_auto_chk = Some(true);
+                                }
+                                if primary_button(
+                                    ui,
+                                    tr("🔄 Check for Updates", "🔄 Kiểm tra cập nhật"),
+                                )
+                                .clicked()
+                                {
+                                    do_manual_check = true;
+                                }
+                            },
+                            |ui| {
+                                let mode_lbl = if is_vi() {
+                                    format!(
+                                        "🔕 Đang tắt thông báo cập nhật tự động (Giữ v{})",
+                                        CURRENT_VERSION
+                                    )
+                                } else {
+                                    format!(
+                                        "🔕 Update notifications turned off (Keeping v{})",
+                                        CURRENT_VERSION
+                                    )
+                                };
+                                badge_pill(ui, &mode_lbl, p.text_secondary, p.bg_card);
+                            },
+                        );
                     } else if let Some(res) = upd_opt {
                         if !res.ok {
-                            ui.label(
-                                RichText::new(format!(
-                                    "⚠ {}",
-                                    res.error.unwrap_or_else(|| "Update check failed".to_string())
-                                ))
-                                .color(p.warning),
+                            setting_row_split(
+                                ui,
+                                |ui| {
+                                    if secondary_button(ui, tr("🔄 Retry", "🔄 Thử lại")).clicked()
+                                    {
+                                        do_manual_check = true;
+                                    }
+                                },
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "⚠ {}",
+                                            res.error
+                                                .unwrap_or_else(|| "Update check failed".to_string())
+                                        ))
+                                        .size(12.0)
+                                        .color(p.warning),
+                                    );
+                                },
                             );
                         } else if res.has_update {
-                            ui.label(
-                                RichText::new(format!(
-                                    "🚀 {} v{} (Current: v{})",
-                                    tr("New version available:", "Đã có phiên bản mới:"),
-                                    res.latest_version,
-                                    res.current_version
-                                ))
-                                .size(13.5)
-                                .strong()
-                                .color(p.success),
+                            let is_skipped =
+                                self.input_cfg.skipped_update_version == res.latest_version;
+                            setting_row_split(
+                                ui,
+                                |ui| {
+                                    if secondary_button(ui, tr("🔄 Check", "🔄 Kiểm tra lại"))
+                                        .clicked()
+                                    {
+                                        do_manual_check = true;
+                                    }
+                                },
+                                |ui| {
+                                    if is_skipped {
+                                        let lbl = if is_vi() {
+                                            format!(
+                                                "📌 Đang giữ v{} (Đã bỏ qua bản v{})",
+                                                res.current_version, res.latest_version
+                                            )
+                                        } else {
+                                            format!(
+                                                "📌 Keeping v{} (Skipped v{})",
+                                                res.current_version, res.latest_version
+                                            )
+                                        };
+                                        badge_pill(ui, &lbl, p.text_secondary, p.bg_card);
+                                    } else {
+                                        let lbl = if is_vi() {
+                                            format!(
+                                                "🎉 Có bản cập nhật mới v{}! (Hiện tại: v{})",
+                                                res.latest_version, res.current_version
+                                            )
+                                        } else {
+                                            format!(
+                                                "🎉 New Version v{} Available! (Current: v{})",
+                                                res.latest_version, res.current_version
+                                            )
+                                        };
+                                        badge_pill(ui, &lbl, p.success, p.success_soft);
+                                    }
+                                },
                             );
+
                             let notes = if is_vi() && !res.notes_vi.is_empty() {
                                 &res.notes_vi
                             } else {
                                 &res.notes_en
                             };
                             if !notes.is_empty() {
-                                ScrollArea::vertical().max_height(100.0).show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(notes).size(11.5).color(p.text_secondary),
-                                    );
-                                });
+                                ui.add_space(4.0);
+                                egui::Frame::none()
+                                    .fill(p.bg_card)
+                                    .stroke(Stroke::new(1.0_f32, p.border))
+                                    .rounding(Rounding::same(7.0))
+                                    .inner_margin(Margin::symmetric(10.0, 8.0))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new(notes)
+                                                    .size(11.5)
+                                                    .color(p.text_secondary),
+                                            );
+                                        });
+                                    });
                             }
 
-                            ui.horizontal(|ui| {
-                                if !self.confirm_install_update {
-                                    if primary_button(ui, tr("⬇ Update Now", "⬇ Cập nhật ngay"))
+                            if let Some(err) = &install_err_opt {
+                                ui.add_space(4.0);
+                                ui.label(
+                                    RichText::new(format!("⚠ {}", err))
+                                        .size(11.5)
+                                        .color(p.danger),
+                                );
+                            }
+
+                            ui.add_space(6.0);
+                            if self.confirm_install_update {
+                                egui::Frame::none()
+                                    .fill(p.warning_soft)
+                                    .stroke(Stroke::new(1.0_f32, p.warning))
+                                    .rounding(Rounding::same(8.0))
+                                    .inner_margin(Margin::same(10.0))
+                                    .show(ui, |ui| {
+                                        ui.set_width(ui.available_width());
+                                        let prompt = if is_vi() {
+                                            format!(
+                                                "⚠️ Bạn có chắc chắn muốn tải về bản v{} và cập nhật ngay bây giờ không? Ứng dụng sẽ khởi động lại sau khi hoàn tất.",
+                                                res.latest_version
+                                            )
+                                        } else {
+                                            format!(
+                                                "⚠️ Download and install v{} now? The app will restart once completed.",
+                                                res.latest_version
+                                            )
+                                        };
+                                        ui.label(
+                                            RichText::new(prompt)
+                                                .size(12.0)
+                                                .strong()
+                                                .color(p.text_primary),
+                                        );
+                                        ui.add_space(6.0);
+                                        ui.horizontal(|ui| {
+                                            if primary_button(
+                                                ui,
+                                                tr(
+                                                    "✅ Confirm Update & Restart",
+                                                    "✅ Đồng ý cập nhật & Khởi động lại",
+                                                ),
+                                            )
+                                            .clicked()
+                                            {
+                                                do_install = Some((
+                                                    res.zip_url.clone(),
+                                                    res.sha256_zip.clone(),
+                                                ));
+                                            }
+                                            if secondary_button(ui, tr("✕ Cancel", "✕ Hủy"))
+                                                .clicked()
+                                            {
+                                                do_cancel_confirm = true;
+                                            }
+                                        });
+                                    });
+                            } else {
+                                ui.horizontal_wrapped(|ui| {
+                                    let upd_btn_lbl = if is_vi() {
+                                        format!("⬆ Cập nhật lên v{}...", res.latest_version)
+                                    } else {
+                                        format!("⬆ Update to v{}...", res.latest_version)
+                                    };
+                                    if primary_button(ui, &upd_btn_lbl).clicked() {
+                                        do_start_confirm = true;
+                                    }
+                                    if !res.dmg_url.is_empty()
+                                        && secondary_button(
+                                            ui,
+                                            tr("💿 Download .dmg", "💿 Tải .dmg (Tự cài)"),
+                                        )
                                         .clicked()
                                     {
-                                        self.confirm_install_update = true;
+                                        let _ = std::process::Command::new("open")
+                                            .arg(&res.dmg_url)
+                                            .spawn();
+                                    }
+                                    if !is_skipped {
+                                        let skip_lbl = if is_vi() {
+                                            format!("📌 Bỏ qua bản v{}", res.latest_version)
+                                        } else {
+                                            format!("📌 Skip v{}", res.latest_version)
+                                        };
+                                        if secondary_button(ui, &skip_lbl).clicked() {
+                                            do_skip_ver = Some(res.latest_version.clone());
+                                        }
+                                    } else {
+                                        let unskip_lbl = if is_vi() {
+                                            format!("↺ Bỏ chặn v{}", res.latest_version)
+                                        } else {
+                                            format!("↺ Unskip v{}", res.latest_version)
+                                        };
+                                        if secondary_button(ui, &unskip_lbl).clicked() {
+                                            do_unskip = true;
+                                        }
+                                    }
+                                    if self.input_cfg.auto_check_updates
+                                        && secondary_button(
+                                            ui,
+                                            tr("🔕 Turn Off Checks", "🔕 Tắt thông báo"),
+                                        )
+                                        .clicked()
+                                    {
+                                        do_disable_checks = Some(res.latest_version.clone());
+                                    }
+                                });
+                            }
+                        } else {
+                            setting_row_split(
+                                ui,
+                                |ui| {
+                                    if self.input_cfg.auto_check_updates
+                                        && secondary_button(
+                                            ui,
+                                            tr("🔕 Turn Off Checks", "🔕 Tắt thông báo"),
+                                        )
+                                        .clicked()
+                                    {
+                                        do_disable_checks = Some(String::new());
                                     }
                                     if secondary_button(
                                         ui,
-                                        tr("Skip This Version", "Giữ nguyên bản hiện tại"),
+                                        tr("🔄 Check Again", "🔄 Kiểm tra lại"),
                                     )
                                     .clicked()
                                     {
-                                        self.input_cfg.skipped_update_version =
-                                            res.latest_version.clone();
-                                        self.input_cfg = core_input::update_input_config(
-                                            self.input_cfg.clone(),
-                                        );
-                                        self.show_toast(tr(
-                                            "Kept current version; skipped this update.",
-                                            "Đã chọn giữ nguyên phiên bản hiện tại.",
-                                        ));
+                                        do_manual_check = true;
                                     }
-                                } else {
-                                    if primary_button(
-                                        ui,
-                                        tr(
-                                            "✓ Confirm Download & Restart",
-                                            "✓ Xác nhận Tải & Khởi động lại",
-                                        ),
-                                    )
-                                    .clicked()
-                                    {
-                                        let zip_url = res.zip_url.clone();
-                                        let sha = res.sha256_zip.clone();
-                                        let inst_arc = self.update_installing.clone();
-                                        *inst_arc.lock().unwrap() = true;
-                                        let p_clone = proxy.clone();
-                                        std::thread::spawn(move || {
-                                            if crate::updater::download_and_install_update(
-                                                &zip_url, &sha,
-                                            )
-                                            .is_ok()
-                                            {
-                                                std::thread::sleep(Duration::from_millis(250));
-                                                let _ = p_clone.send_event(AppUserEvent::QuitApp);
-                                            }
-                                            *inst_arc.lock().unwrap() = false;
-                                        });
-                                    }
-                                    if secondary_button(ui, tr("Cancel", "Hủy")).clicked() {
-                                        self.confirm_install_update = false;
-                                    }
-                                }
-                            });
-                        } else {
-                            ui.label(
-                                RichText::new(format!(
-                                    "✓ {} (v{})",
-                                    tr(
-                                        "You are running the latest version!",
-                                        "Bạn đang sử dụng phiên bản mới nhất!"
-                                    ),
-                                    res.current_version
-                                ))
-                                .size(13.0)
-                                .strong()
-                                .color(p.success),
+                                },
+                                |ui| {
+                                    let lbl = if is_vi() {
+                                        format!(
+                                            "✅ Bạn đang dùng bản mới nhất (v{})",
+                                            res.current_version
+                                        )
+                                    } else {
+                                        format!(
+                                            "✅ Up to date (v{})",
+                                            res.current_version
+                                        )
+                                    };
+                                    badge_pill(ui, &lbl, p.success, p.success_soft);
+                                },
                             );
                         }
                     } else if primary_button(
@@ -2877,7 +3606,7 @@ impl DashboardState {
                     )
                     .clicked()
                     {
-                        self.trigger_update_check_async(true);
+                        do_manual_check = true;
                     }
                 });
 
@@ -2896,6 +3625,80 @@ impl DashboardState {
                 });
             });
 
+        if let Some(enabled) = toggled_auto_chk {
+            self.input_cfg.auto_check_updates = enabled;
+            if enabled {
+                self.input_cfg.skipped_update_version.clear();
+                self.dismissed_update_banner = false;
+                self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+                self.show_toast(tr(
+                    "🔔 Turned on new version notifications.",
+                    "🔔 Đã bật thông báo khi có phiên bản mới.",
+                ));
+                self.trigger_update_check_async(true);
+            } else {
+                self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+                self.dismissed_update_banner = true;
+                self.confirm_install_update = false;
+                *self.update_result.lock().unwrap() = None;
+                self.show_toast(tr(
+                    "🔕 Turned off automatic update notifications.",
+                    "🔕 Đã tắt thông báo kiểm tra cập nhật tự động.",
+                ));
+            }
+        } else if let Some(skip_ver) = do_disable_checks {
+            self.input_cfg.auto_check_updates = false;
+            if !skip_ver.is_empty() {
+                self.input_cfg.skipped_update_version = skip_ver;
+            }
+            self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+            self.dismissed_update_banner = true;
+            self.confirm_install_update = false;
+            *self.update_result.lock().unwrap() = None;
+            self.show_toast(tr(
+                "🔕 Turned off automatic update notifications.",
+                "🔕 Đã tắt thông báo kiểm tra cập nhật tự động.",
+            ));
+        } else if let Some(ver) = do_skip_ver {
+            self.skip_update_version(&ver);
+        } else if do_unskip {
+            self.input_cfg.skipped_update_version.clear();
+            self.dismissed_update_banner = false;
+            self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+            self.show_toast(tr(
+                "🔔 Cleared skip preference for this update.",
+                "🔔 Đã bỏ qua trạng thái chặn thông báo phiên bản này.",
+            ));
+        } else if do_manual_check {
+            self.trigger_update_check_async(true);
+        } else if do_start_confirm {
+            *self.update_install_error.lock().unwrap() = None;
+            self.confirm_install_update = true;
+        } else if do_cancel_confirm {
+            self.confirm_install_update = false;
+        } else if let Some((zip_url, sha)) = do_install {
+            *self.update_install_error.lock().unwrap() = None;
+            let inst_arc = self.update_installing.clone();
+            let err_arc = self.update_install_error.clone();
+            *inst_arc.lock().unwrap() = true;
+            let p_clone = proxy.clone();
+            std::thread::spawn(move || {
+                match crate::updater::download_and_install_update(&zip_url, &sha) {
+                    Ok(_) => {
+                        std::thread::sleep(Duration::from_millis(250));
+                        let _ = p_clone.send_event(AppUserEvent::QuitApp);
+                    }
+                    Err(e) => {
+                        *err_arc.lock().unwrap() = Some(e);
+                    }
+                }
+                *inst_arc.lock().unwrap() = false;
+            });
+        }
+
+        if !open {
+            self.confirm_install_update = false;
+        }
         self.show_about_modal = open;
     }
 
@@ -3052,5 +3855,18 @@ impl DashboardState {
                 }
             }
         }
+    }
+}
+
+fn format_uptime_compact(secs: u64) -> String {
+    let days = secs / 86400;
+    let hours = (secs % 86400) / 3600;
+    let mins = (secs % 3600) / 60;
+    if days > 0 {
+        format!("{}d {}h", days, hours)
+    } else if hours > 0 {
+        format!("{}h {}m", hours, mins)
+    } else {
+        format!("{}m", mins.max(1))
     }
 }

@@ -169,12 +169,12 @@ impl MiniPopoverState {
                         logo_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         "M",
-                        FontId::proportional(11.5),
+                        FontId::proportional(12.0),
                         Color32::WHITE,
                     );
                     ui.label(
                         RichText::new("Mac Omni")
-                            .size(12.5)
+                            .size(13.0)
                             .strong()
                             .color(p.text_primary),
                     );
@@ -185,7 +185,7 @@ impl MiniPopoverState {
                             self.quick_stats.cpu_temp_c.max(30.0),
                             self.quick_stats.memory_usage_percent
                         ))
-                        .size(10.5)
+                        .size(11.0)
                         .color(p.text_secondary),
                     );
 
@@ -227,7 +227,7 @@ impl MiniPopoverState {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(tr("☀ Displays", "☀ Màn hình"))
-                                .size(12.0)
+                                .size(12.5)
                                 .strong()
                                 .color(p.text_primary),
                         );
@@ -255,7 +255,7 @@ impl MiniPopoverState {
                             let name_short: String = disp.name.chars().take(28).collect();
                             ui.label(
                                 RichText::new(name_short)
-                                    .size(11.0)
+                                    .size(11.5)
                                     .color(p.text_secondary),
                             );
                             ui.with_layout(
@@ -263,7 +263,7 @@ impl MiniPopoverState {
                                 |ui| {
                                     ui.label(
                                         RichText::new(format!("{:.0}%", pct))
-                                            .size(11.0)
+                                            .size(11.5)
                                             .strong()
                                             .color(p.accent_text),
                                     );
@@ -309,7 +309,7 @@ impl MiniPopoverState {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(tr("🔊 Volume", "🔊 Âm lượng"))
-                                .size(12.0)
+                                .size(12.5)
                                 .strong()
                                 .color(p.text_primary),
                         );
@@ -325,7 +325,7 @@ impl MiniPopoverState {
                                 } else {
                                     format!("{:.0}%", vol_pct)
                                 })
-                                .size(11.5)
+                                .size(12.0)
                                 .strong()
                                 .color(p.accent_text),
                             );
@@ -349,7 +349,7 @@ impl MiniPopoverState {
                                 tr("Audio Output", "Đầu ra âm thanh"),
                                 self.audio_state.output_devices.len()
                             ))
-                            .size(10.5)
+                            .size(11.0)
                             .strong()
                             .color(p.text_muted),
                         );
@@ -398,7 +398,7 @@ impl MiniPopoverState {
                                                     sanitize_ui_text(&dev.icon),
                                                     dev_name_short
                                                 ))
-                                                .size(11.5)
+                                                .size(12.0)
                                                 .strong()
                                                 .color(if is_active {
                                                     p.accent_text
@@ -411,7 +411,7 @@ impl MiniPopoverState {
                                                     "• {}",
                                                     translate_audio_kind(&dev.kind_label)
                                                 ))
-                                                .size(10.0)
+                                                .size(10.5)
                                                 .color(p.text_muted),
                                             );
                                             if is_active {
@@ -455,7 +455,7 @@ impl MiniPopoverState {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new(tr("🖱 Mouse", "🖱 Chuột rời"))
-                                .size(11.5)
+                                .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
                         );
@@ -526,7 +526,7 @@ impl MiniPopoverState {
                     ui.horizontal(|ui| {
                         ui.label(
                             RichText::new("❖ Menu Bar")
-                                .size(11.5)
+                                .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
                         );
@@ -581,7 +581,7 @@ impl MiniPopoverState {
                         &mut cols[0],
                         [w0, 27.0],
                         tr("📸 Capture", "📸 Chụp vùng"),
-                        11.5,
+                        12.0,
                         7.5,
                         false,
                     )
@@ -596,7 +596,7 @@ impl MiniPopoverState {
                         &mut cols[1],
                         [w1, 27.0],
                         "📋 Clipboard",
-                        11.5,
+                        12.0,
                         7.5,
                         false,
                     )
@@ -607,7 +607,7 @@ impl MiniPopoverState {
                     }
 
                     let w2 = cols[2].available_width();
-                    if smooth_borderless_button(&mut cols[2], [w2, 27.0], "🚀 F3", 11.5, 7.5, false)
+                    if smooth_borderless_button(&mut cols[2], [w2, 27.0], "🚀 F3", 12.0, 7.5, false)
                         .clicked()
                     {
                         let _ = proxy.send_event(AppUserEvent::SetMiniExpanded(false));
@@ -627,7 +627,7 @@ impl MiniPopoverState {
                         ui,
                         [open_w, 30.0],
                         tr("🚀 Open Dashboard", "🚀 Mở Bảng điều khiển"),
-                        12.0,
+                        12.5,
                         8.0,
                         true,
                     )
@@ -778,7 +778,7 @@ impl ClipboardDrawerState {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(tr("📋 Clipboard Drawer", "📋 Ngăn kéo Clipboard"))
-                            .size(14.5)
+                            .size(15.0)
                             .strong()
                             .color(p.text_primary),
                     );
@@ -869,7 +869,7 @@ impl ClipboardDrawerState {
                                         "No matching clipboard items found.",
                                         "Không có mục Clipboard nào phù hợp.",
                                     ))
-                                    .size(13.0)
+                                    .size(13.5)
                                     .color(p.text_muted),
                                 );
                             });
@@ -905,7 +905,7 @@ impl ClipboardDrawerState {
                                                     RichText::new(sanitize_ui_text(
                                                         &item.source_app,
                                                     ))
-                                                    .size(11.0)
+                                                    .size(11.5)
                                                     .color(p.text_muted),
                                                 );
                                             }
@@ -913,7 +913,7 @@ impl ClipboardDrawerState {
                                                 RichText::new(format_bytes(
                                                     item.byte_size.max(0) as u64,
                                                 ))
-                                                .size(11.0)
+                                                .size(11.5)
                                                 .color(p.text_muted),
                                             );
 
@@ -1010,7 +1010,7 @@ impl ClipboardDrawerState {
                                             let resp = ui.add(
                                                 egui::Label::new(
                                                     RichText::new(preview)
-                                                        .size(12.5)
+                                                        .size(13.0)
                                                         .color(p.text_primary),
                                                 )
                                                 .sense(egui::Sense::click()),
@@ -1062,7 +1062,7 @@ impl ClipboardDrawerState {
                             self.page_result.page,
                             self.page_result.total_pages
                         ))
-                        .size(11.5)
+                        .size(12.0)
                         .color(p.text_secondary),
                     );
                     if ui

@@ -95,8 +95,22 @@ unsafe fn is_borderless_overlay_nswindow(this: *mut c_void) -> bool {
     (mask & 1) == 0
 }
 
+unsafe fn is_nonactivating_popup_nswindow(this: *mut c_void) -> bool {
+    if !is_borderless_overlay_nswindow(this) {
+        return false;
+    }
+    type MsgLevel = unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize;
+    let msg_level: MsgLevel = std::mem::transmute(objc_msgSend as *const c_void);
+    let level = msg_level(this, sel_registerName(c"level".as_ptr()));
+    level != OVERLAY_SCREENSHOT_WINDOW_LEVEL
+}
+
 unsafe extern "C" fn tao_is_nonactivating_panel_imp(this: *mut c_void, _sel: *mut c_void) -> bool {
     is_borderless_overlay_nswindow(this)
+}
+
+unsafe extern "C" fn tao_prevents_activation_imp(this: *mut c_void, _sel: *mut c_void) -> bool {
+    is_nonactivating_popup_nswindow(this)
 }
 
 unsafe extern "C" fn tao_can_become_main_window_imp(this: *mut c_void, _sel: *mut c_void) -> bool {
@@ -144,7 +158,7 @@ unsafe fn promote_to_nonactivating_overlay_panel(ns_win: *mut c_void) {
         let _ = replace_bool(
             cur_cls,
             sel_registerName(c"_preventsActivation".as_ptr()),
-            tao_is_nonactivating_panel_imp,
+            tao_prevents_activation_imp,
             c"B@:".as_ptr(),
         );
         let _ = replace_bool(
@@ -1228,11 +1242,34 @@ pub unsafe fn reveal_screenshot_window(window: &Window, make_key: bool) {
         let _ = msg0(ns_win, sel_registerName(c"orderFrontRegardless".as_ptr()));
 
         if make_key {
+            let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
+            if !ns_app_cls.is_null() {
+                let ns_app = msg0(ns_app_cls, sel_registerName(c"sharedApplication".as_ptr()));
+                if !ns_app.is_null() {
+                    msg1_bool(
+                        ns_app,
+                        sel_registerName(c"activateIgnoringOtherApps:".as_ptr()),
+                        true,
+                    );
+                }
+            }
             msg1_ptr(
                 ns_win,
                 sel_registerName(c"makeKeyAndOrderFront:".as_ptr()),
                 std::ptr::null_mut(),
             );
+            let content_view = msg0(ns_win, sel_registerName(c"contentView".as_ptr()));
+            if !content_view.is_null() {
+                type Msg1PtrRetBool =
+                    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool;
+                let msg1_ret_bool: Msg1PtrRetBool =
+                    std::mem::transmute(objc_msgSend as *const c_void);
+                let _ = msg1_ret_bool(
+                    ns_win,
+                    sel_registerName(c"makeFirstResponder:".as_ptr()),
+                    content_view,
+                );
+            }
         }
     }
     objc_autoreleasePoolPop(pool);
@@ -1340,11 +1377,38 @@ pub unsafe fn focus_and_elevate_macos_window(
         );
         let _ = msg0(ns_win, sel_registerName(c"orderFrontRegardless".as_ptr()));
         if make_key {
+            if above_menubar {
+                let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
+                if !ns_app_cls.is_null() {
+                    let ns_app = msg0(ns_app_cls, sel_registerName(c"sharedApplication".as_ptr()));
+                    if !ns_app.is_null() {
+                        msg1_bool(
+                            ns_app,
+                            sel_registerName(c"activateIgnoringOtherApps:".as_ptr()),
+                            true,
+                        );
+                    }
+                }
+            }
             msg1_ptr(
                 ns_win,
                 sel_registerName(c"makeKeyAndOrderFront:".as_ptr()),
                 std::ptr::null_mut(),
             );
+            if above_menubar {
+                let content_view = msg0(ns_win, sel_registerName(c"contentView".as_ptr()));
+                if !content_view.is_null() {
+                    type Msg1PtrRetBool =
+                        unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool;
+                    let msg1_ret_bool: Msg1PtrRetBool =
+                        std::mem::transmute(objc_msgSend as *const c_void);
+                    let _ = msg1_ret_bool(
+                        ns_win,
+                        sel_registerName(c"makeFirstResponder:".as_ptr()),
+                        content_view,
+                    );
+                }
+            }
         }
     }
 
@@ -1633,6 +1697,8 @@ extern "C" {
 extern "C" {
     fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
     fn CGColorSpaceRelease(space: *mut c_void);
+    fn CGColorCreate(space: *const c_void, components: *const f64) -> *mut c_void;
+    fn CGColorRelease(color: *mut c_void);
     fn CGImageGetWidth(image: *mut c_void) -> usize;
     fn CGImageGetHeight(image: *mut c_void) -> usize;
     fn CGImageRelease(image: *mut c_void);
@@ -1648,6 +1714,56 @@ extern "C" {
     fn CGBitmapContextCreateImage(context: *mut c_void) -> *mut c_void;
     fn CGContextDrawImage(c: *mut c_void, rect: CocoaRect, image: *mut c_void);
     fn CGContextRelease(c: *mut c_void);
+    fn CGContextSetTextPosition(c: *mut c_void, x: f64, y: f64);
+    fn CGContextSetShouldAntialias(c: *mut c_void, should_antialias: bool);
+    fn CGContextSetAllowsFontSmoothing(c: *mut c_void, allows_font_smoothing: bool);
+    fn CGContextSetShouldSmoothFonts(c: *mut c_void, should_smooth_fonts: bool);
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFTypeDictionaryKeyCallBacks: u8;
+    static kCFTypeDictionaryValueCallBacks: u8;
+    fn CFStringCreateWithBytes(
+        alloc: *const c_void,
+        bytes: *const u8,
+        num_bytes: isize,
+        encoding: u32,
+        is_external_representation: u8,
+    ) -> *mut c_void;
+    fn CFDictionaryCreate(
+        allocator: *const c_void,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        num_values: isize,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> *mut c_void;
+    fn CFAttributedStringCreate(
+        alloc: *const c_void,
+        str_: *const c_void,
+        attributes: *const c_void,
+    ) -> *mut c_void;
+    fn CFRelease(cf: *const c_void);
+}
+
+#[link(name = "CoreText", kind = "framework")]
+extern "C" {
+    static kCTFontAttributeName: *const c_void;
+    static kCTForegroundColorAttributeName: *const c_void;
+    fn CTFontCreateWithName(
+        name: *const c_void,
+        size: f64,
+        matrix: *const c_void,
+    ) -> *mut c_void;
+    fn CTLineCreateWithAttributedString(attr_string: *const c_void) -> *mut c_void;
+    fn CTLineGetTypographicBounds(
+        line: *const c_void,
+        ascent: *mut f64,
+        descent: *mut f64,
+        leading: *mut f64,
+    ) -> f64;
+    fn CTLineDraw(line: *const c_void, context: *mut c_void);
 }
 
 /// kCGImageAlphaPremultipliedLast (1) | kCGBitmapByteOrder32Big (4 << 12) => RGBA8 byte order in memory
@@ -1798,6 +1914,173 @@ pub fn decode_data_url_or_path_to_rgba8_max_size(
     None
 }
 
+/// Render UTF-8 text (including Vietnamese diacritics) directly into an `RGBA8` buffer
+/// using macOS `CoreText` + `CoreGraphics` with top-left `(x, y)` coordinates.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_text_rgba8(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    x: f32,
+    y: f32,
+    text: &str,
+    font_size_px: f32,
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+) -> bool {
+    if width == 0
+        || height == 0
+        || text.is_empty()
+        || rgba.len() < width.saturating_mul(height).saturating_mul(4)
+    {
+        return false;
+    }
+
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    let size = (font_size_px.max(8.0)) as f64;
+
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let color_space = CGColorSpaceCreateDeviceRGB();
+        if color_space.is_null() {
+            objc_autoreleasePoolPop(pool);
+            return false;
+        }
+
+        let ctx = CGBitmapContextCreate(
+            rgba.as_mut_ptr() as *mut c_void,
+            width,
+            height,
+            8,
+            width * 4,
+            color_space,
+            CG_RGBA8_BITMAP_INFO,
+        );
+        if ctx.is_null() {
+            CGColorSpaceRelease(color_space);
+            objc_autoreleasePoolPop(pool);
+            return false;
+        }
+
+        CGContextSetShouldAntialias(ctx, true);
+        CGContextSetAllowsFontSmoothing(ctx, true);
+        CGContextSetShouldSmoothFonts(ctx, true);
+
+        let font_name_bytes = b"Arial";
+        let font_name = CFStringCreateWithBytes(
+            std::ptr::null(),
+            font_name_bytes.as_ptr(),
+            font_name_bytes.len() as isize,
+            K_CF_STRING_ENCODING_UTF8,
+            0,
+        );
+        if font_name.is_null() {
+            CGContextRelease(ctx);
+            CGColorSpaceRelease(color_space);
+            objc_autoreleasePoolPop(pool);
+            return false;
+        }
+
+        let font = CTFontCreateWithName(font_name, size, std::ptr::null());
+        if font.is_null() {
+            CFRelease(font_name);
+            CGContextRelease(ctx);
+            CGColorSpaceRelease(color_space);
+            objc_autoreleasePoolPop(pool);
+            return false;
+        }
+
+        let components = [
+            r as f64 / 255.0,
+            g as f64 / 255.0,
+            b as f64 / 255.0,
+            a as f64 / 255.0,
+        ];
+        let cg_color = CGColorCreate(color_space, components.as_ptr());
+        if cg_color.is_null() {
+            CFRelease(font);
+            CFRelease(font_name);
+            CGContextRelease(ctx);
+            CGColorSpaceRelease(color_space);
+            objc_autoreleasePoolPop(pool);
+            return false;
+        }
+
+        let keys = [kCTFontAttributeName, kCTForegroundColorAttributeName];
+        let values = [font as *const c_void, cg_color as *const c_void];
+        let attrs = CFDictionaryCreate(
+            std::ptr::null(),
+            keys.as_ptr(),
+            values.as_ptr(),
+            2,
+            &kCFTypeDictionaryKeyCallBacks as *const u8 as *const c_void,
+            &kCFTypeDictionaryValueCallBacks as *const u8 as *const c_void,
+        );
+        if attrs.is_null() {
+            CGColorRelease(cg_color);
+            CFRelease(font);
+            CFRelease(font_name);
+            CGContextRelease(ctx);
+            CGColorSpaceRelease(color_space);
+            objc_autoreleasePoolPop(pool);
+            return false;
+        }
+
+        let mut drew_any = false;
+        let mut cur_y_top = y as f64;
+        for line_str in text.split('\n') {
+            if line_str.is_empty() {
+                cur_y_top += size * 1.2;
+                continue;
+            }
+            let bytes = line_str.as_bytes();
+            let cf_str = CFStringCreateWithBytes(
+                std::ptr::null(),
+                bytes.as_ptr(),
+                bytes.len() as isize,
+                K_CF_STRING_ENCODING_UTF8,
+                0,
+            );
+            if !cf_str.is_null() {
+                let attr_str = CFAttributedStringCreate(std::ptr::null(), cf_str, attrs);
+                if !attr_str.is_null() {
+                    let ct_line = CTLineCreateWithAttributedString(attr_str);
+                    if !ct_line.is_null() {
+                        let mut ascent = 0.0f64;
+                        let mut descent = 0.0f64;
+                        let mut leading = 0.0f64;
+                        let _ = CTLineGetTypographicBounds(
+                            ct_line,
+                            &mut ascent,
+                            &mut descent,
+                            &mut leading,
+                        );
+                        let y_cg = (height as f64) - (cur_y_top + ascent);
+                        CGContextSetTextPosition(ctx, x as f64, y_cg);
+                        CTLineDraw(ct_line, ctx);
+                        drew_any = true;
+                        cur_y_top += ascent + descent + leading.max(size * 0.2);
+                        CFRelease(ct_line);
+                    }
+                    CFRelease(attr_str);
+                }
+                CFRelease(cf_str);
+            }
+        }
+
+        CFRelease(attrs);
+        CGColorRelease(cg_color);
+        CFRelease(font);
+        CFRelease(font_name);
+        CGContextRelease(ctx);
+        CGColorSpaceRelease(color_space);
+        objc_autoreleasePoolPop(pool);
+        drew_any
+    }
+}
+
 /// Hardware-accelerated encoding of raw `RGBA8` pixels `(width, height, &[u8])` into PNG bytes
 /// using macOS `CoreGraphics` + `NSBitmapImageRep`.
 pub fn encode_rgba8_to_png(width: usize, height: usize, rgba: &[u8]) -> Option<Vec<u8>> {
@@ -1928,6 +2211,59 @@ mod tests {
             decode_image_bytes_to_rgba8(&png).expect("Should decode encoded PNG");
         assert_eq!((dw, dh), (w, h));
         assert_eq!(decoded, raw);
+    }
+
+    #[test]
+    fn test_draw_text_rgba8_renders_vietnamese_text_at_expected_coords() {
+        let w = 320usize;
+        let h = 120usize;
+        let mut rgba = vec![0u8; w * h * 4];
+        for px in rgba.chunks_exact_mut(4) {
+            px[0] = 15;
+            px[1] = 23;
+            px[2] = 42;
+            px[3] = 255;
+        }
+
+        let ok = draw_text_rgba8(
+            &mut rgba,
+            w,
+            h,
+            16.0,
+            12.0,
+            "Tiếng Việt 123",
+            28.0,
+            239,
+            68,
+            68,
+            255,
+        );
+        assert!(ok, "draw_text_rgba8 should return true");
+
+        let mut top_red_pixels = 0usize;
+        for row in 0..60 {
+            for col in 0..w {
+                let idx = (row * w + col) * 4;
+                if rgba[idx] > 100 && rgba[idx] > rgba[idx + 2] + 40 {
+                    top_red_pixels += 1;
+                }
+            }
+        }
+        assert!(
+            top_red_pixels > 40,
+            "Expected red-tinted text pixels in top half (y < 60), got {top_red_pixels}"
+        );
+
+        for row in 80..h {
+            for col in 0..w {
+                let idx = (row * w + col) * 4;
+                assert_eq!(
+                    (rgba[idx], rgba[idx + 1], rgba[idx + 2], rgba[idx + 3]),
+                    (15, 23, 42, 255),
+                    "Bottom half (y >= 80) should remain untouched at ({col}, {row})"
+                );
+            }
+        }
     }
 }
 

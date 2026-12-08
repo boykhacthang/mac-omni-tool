@@ -1183,10 +1183,14 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                                 s.width,
                                 s.height,
                             );
-                            reveal_screenshot_window(&surf.window, slot_idx == target_slot);
                         }
                         surf.window.set_visible(true);
                         surf.ensure_surface(&self.gpu);
+                        let is_target = slot_idx == target_slot;
+                        unsafe {
+                            reveal_screenshot_window(&surf.window, is_target);
+                        }
+                        surf.set_focused(is_target);
                         if let Some(ui_slot) = self.screenshot_ui.slots.get_mut(slot_idx) {
                             let proxy = &self.proxy;
                             surf.render_frame(&self.gpu, [0.0, 0.0, 0.0, 1.0], |ctx| {
@@ -1207,6 +1211,7 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                             true,
                         );
                     }
+                    self.screenshot_surfaces[target_slot].set_focused(true);
                 }
             }
             AppUserEvent::RevealScreenshotSlot { .. }
@@ -1264,15 +1269,17 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                 self.screenshot_ui.clear_other_selections(active_slot);
                 for (idx, surf) in self
                     .screenshot_surfaces
-                    .iter()
+                    .iter_mut()
                     .enumerate()
                     .take(active_count)
                 {
-                    if idx == active_slot {
+                    let is_active = idx == active_slot;
+                    if is_active {
                         unsafe {
                             focus_and_elevate_macos_window(&surf.window, true, true);
                         }
                     }
+                    surf.set_focused(is_active);
                     surf.window.request_redraw();
                 }
             }
@@ -1292,6 +1299,20 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                 }
             }
             AppUserEvent::HideAllOverlays => {
+                // If a screenshot slot has an active text-annotation popover, Esc cancels only that text input first.
+                let mut cancelled_text_input = false;
+                for (idx, slot) in self.screenshot_ui.slots.iter_mut().enumerate() {
+                    if slot.cancel_active_text_input() {
+                        cancelled_text_input = true;
+                        if let Some(surf) = self.screenshot_surfaces.get(idx) {
+                            surf.window.request_redraw();
+                        }
+                    }
+                }
+                if cancelled_text_input {
+                    core_input::set_overlay_escape_hotkey_active(true);
+                    return;
+                }
                 self.hide_mini_popover();
                 self.hide_clipboard_drawer();
                 self.hide_alttab_overlay();

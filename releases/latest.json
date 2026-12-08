@@ -1,9 +1,9 @@
 {
-  "version": "2.3.3",
-  "published_at": "2026-11-16",
-  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.3/MacOmniTool-v2.3.3-macOS.zip",
-  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.3/MacOmniTool-v2.3.3-Installer.dmg",
-  "sha256_zip": "29e91b76967c277834856cf4642da96381ba68ed62b78b6e0fa16ec3cbd2a0eb",
-  "notes_en": "v2.3.3: Fixed Menu Bar popover double-blink / reopen on second click (single-click toggle open/close), enabled 4x MSAA hardware anti-aliasing on Metal GPU with smooth borderless red action buttons, fixed high-contrast white text on blue action buttons in Light Mode, and cleaned up debug tracing logs.",
-  "notes_vi": "v2.3.3: Sửa triệt để lỗi Menu Bar popup bị nháy mở lại khi click lần 2 (bật 1 lần mở, click lại ẩn dứt khoát), nâng cấp khử răng cưa 4x MSAA trên Metal GPU cùng thiết kế nút đỏ bo góc không viền mượt mà, sửa màu chữ trắng rõ nét trên các nút hành động màu xanh ở chế độ sáng (Light Mode), và dọn dẹp tối ưu toàn bộ các log tạm."
+  "version": "2.3.4",
+  "published_at": "2026-12-08",
+  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.4/MacOmniTool-v2.3.4-macOS.zip",
+  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.4/MacOmniTool-v2.3.4-Installer.dmg",
+  "sha256_zip": "e31d9b1a26ab545cd77424b6035c4380652175d5327d29a2a5ecc085ee8262de",
+  "notes_en": "v2.3.4: Fixed partial screenshot text & annotation tools (keyboard/IME focus over other apps, native CoreText PNG text export, select/edit/move/recolor/delete existing text, real-time Mosaic preview, stroke/font size selector) and refined Dashboard UI & typography.",
+  "notes_vi": "v2.3.4: S\u1eeda l\u1ed7i ch\u00e8n ch\u1eef & c\u00e1c c\u00f4ng c\u1ee5 ch\u00fa th\u00edch khi ch\u1ee5p \u1ea3nh m\u1ed9t ph\u1ea7n (h\u1ed7 tr\u1ee3 g\u00f5 ti\u1ebfng Vi\u1ec7t, xu\u1ea5t ch\u1eef s\u1eafc n\u00e9t qua CoreText, ch\u1ecdn/s\u1eeda/k\u00e9o/\u0111\u1ed5i m\u00e0u & x\u00f3a ch\u1eef \u0111\u00e3 ch\u00e8n, l\u00e0m m\u1edd Mosaic tr\u1ef1c ti\u1ebfp, th\u00eam ch\u1ecdn c\u1ee1 n\u00e9t/ch\u1eef) c\u00f9ng tinh ch\u1ec9nh giao di\u1ec7n Dashboard & font ch\u1eef."
 }

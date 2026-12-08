@@ -1,9 +1,10 @@
 use crate::events::AppUserEvent;
 use crate::gpu_ui::dashboard::{DashboardState, DashboardTab, SettingsSubTab, ShortcutRecordTarget};
 use crate::gpu_ui::{
-    badge_pill, card_frame, label_with_tip, palette, pill_tab_button, pill_tabs_frame,
-    primary_button, sanitize_ui_text, secondary_button, setting_row_split,
-    shortcut_recorder_button, sub_card_frame, thin_divider, toggle_switch,
+    badge_pill, card_frame, equal_card_columns, equal_sub_card_columns, label_with_tip, palette,
+    pill_tab_button, pill_tabs_frame, primary_button, sanitize_ui_text, secondary_button,
+    setting_row_split, shortcut_recorder_button, sub_card_frame, thin_divider, toggle_switch,
+    two_columns_with_divider,
 };
 use crate::i18n::{
     is_light_theme, is_vi, set_lang, set_theme, tr, translate_chord_action, translate_menubar_mode,
@@ -214,14 +215,14 @@ impl DashboardState {
                             .show(ui, |ui| {
                                 ui.label(
                                     RichText::new(&preview_text)
-                                        .font(FontId::monospace(11.5))
+                                        .font(FontId::monospace(12.0))
                                         .strong()
                                         .color(p.text_primary),
                                 );
                             });
                         ui.label(
                             RichText::new(tr("Preview:", "Xem trước:"))
-                                .size(11.0)
+                                .size(11.5)
                                 .color(p.text_muted),
                         );
                     },
@@ -244,10 +245,10 @@ impl DashboardState {
 
                 thin_divider(ui);
 
-                if ui.available_width() >= 700.0 {
-                    ui.columns(2, |cols| {
-                        self.render_menubar_left_rows(&mut cols[0], &mut mb_changed);
-                        self.render_menubar_right_rows(&mut cols[1], &mut mb_changed);
+                if ui.available_width() >= 760.0 {
+                    two_columns_with_divider(ui, 28.0, |idx, col| match idx {
+                        0 => self.render_menubar_left_rows(col, &mut mb_changed),
+                        _ => self.render_menubar_right_rows(col, &mut mb_changed),
                     });
                 } else {
                     self.render_menubar_left_rows(ui, &mut mb_changed);
@@ -303,26 +304,40 @@ impl DashboardState {
                 let _ = proxy.send_event(AppUserEvent::SyncMenuBarConfig);
             }
 
-            ui.add_space(8.0);
+            ui.add_space(12.0);
 
-            // Row 2: Responsive Layout for Features & Global Shortcuts | External Mouse, Scroll & F3
-            // Uses 2 columns on wide windows (>= 920px available width) and stacks vertically on compact windows.
+            // Row 2: Responsive Equal-Height Layout for Features & Global Shortcuts | External Mouse, Scroll & F3
+            // Uses 2 equal columns on wide windows (>= 940px available width) and stacks vertically on compact windows.
             let mut feat_changed = false;
             let mut jump_to_mouse = false;
 
-            if ui.available_width() >= 920.0 {
-                ui.columns(2, |cols| {
-                    self.render_settings_shortcuts_card(&mut cols[0], proxy, &mut feat_changed);
-                    self.render_settings_mouse_card(
-                        &mut cols[1],
-                        &mut feat_changed,
-                        &mut jump_to_mouse,
-                    );
-                });
+            if ui.available_width() >= 940.0 {
+                equal_card_columns(
+                    ui,
+                    "settings_shortcuts_mouse_row",
+                    14.0,
+                    2,
+                    |idx, col_ui| match idx {
+                        0 => self.render_settings_shortcuts_card_body(
+                            col_ui,
+                            proxy,
+                            &mut feat_changed,
+                        ),
+                        _ => self.render_settings_mouse_card_body(
+                            col_ui,
+                            &mut feat_changed,
+                            &mut jump_to_mouse,
+                        ),
+                    },
+                );
             } else {
-                self.render_settings_shortcuts_card(ui, proxy, &mut feat_changed);
-                ui.add_space(8.0);
-                self.render_settings_mouse_card(ui, &mut feat_changed, &mut jump_to_mouse);
+                card_frame().show(ui, |ui| {
+                    self.render_settings_shortcuts_card_body(ui, proxy, &mut feat_changed);
+                });
+                ui.add_space(12.0);
+                card_frame().show(ui, |ui| {
+                    self.render_settings_mouse_card_body(ui, &mut feat_changed, &mut jump_to_mouse);
+                });
             }
 
             if jump_to_mouse {
@@ -335,25 +350,29 @@ impl DashboardState {
             }
         } else {
             // Sub-tab 2: System, Permissions & About (`SettingsSubTab::System`)
-            if ui.available_width() >= 880.0 {
-                ui.columns(2, |cols| {
-                    self.render_settings_autostart_card(&mut cols[0], proxy);
-                    self.render_settings_permissions_card(&mut cols[1]);
+            if ui.available_width() >= 900.0 {
+                equal_card_columns(ui, "settings_sys_perm_row", 14.0, 2, |idx, col_ui| match idx {
+                    0 => self.render_settings_autostart_card_body(col_ui, proxy),
+                    _ => self.render_settings_permissions_card_body(col_ui),
                 });
             } else {
-                self.render_settings_autostart_card(ui, proxy);
-                ui.add_space(8.0);
-                self.render_settings_permissions_card(ui);
+                card_frame().show(ui, |ui| {
+                    self.render_settings_autostart_card_body(ui, proxy);
+                });
+                ui.add_space(12.0);
+                card_frame().show(ui, |ui| {
+                    self.render_settings_permissions_card_body(ui);
+                });
             }
 
-            ui.add_space(8.0);
+            ui.add_space(12.0);
 
             // Bottom Card: About Application, Author & Free Community Edition (Ko-fi)
             card_frame().show(ui, |ui| {
-                if ui.available_width() >= 760.0 {
-                    ui.columns(2, |cols| {
-                        self.render_settings_about_left(&mut cols[0]);
-                        self.render_settings_about_right(&mut cols[1]);
+                if ui.available_width() >= 780.0 {
+                    two_columns_with_divider(ui, 24.0, |idx, col| match idx {
+                        0 => self.render_settings_about_left(col),
+                        _ => self.render_settings_about_right(col),
                     });
                 } else {
                     self.render_settings_about_left(ui);
@@ -531,27 +550,32 @@ impl DashboardState {
         );
     }
 
-    fn render_settings_shortcuts_card(
+    fn render_settings_shortcuts_card_body(
         &mut self,
         ui: &mut egui::Ui,
         proxy: &EventLoopProxy<AppUserEvent>,
         feat_changed: &mut bool,
     ) {
-        card_frame().show(ui, |ui| {
-            label_with_tip(
-                ui,
-                RichText::new(tr(
-                    "🚀 Features & Global Shortcuts",
-                    "🚀 Tính năng & Phím tắt Toàn cục",
-                ))
-                .size(14.0)
-                .strong(),
-                tr(
-                    "Click any shortcut pill and press a new key combination on your keyboard (Press Esc to cancel).",
-                    "Nhấp vào ô phím tắt bất kỳ rồi nhấn tổ hợp phím mới trên bàn phím để thay đổi (Nhấn Esc để hủy).",
-                ),
-            );
-            thin_divider(ui);
+        setting_row_split(
+            ui,
+            |_ui| {},
+            |ui| {
+                label_with_tip(
+                    ui,
+                    RichText::new(tr(
+                        "🚀 Features & Global Shortcuts",
+                        "🚀 Tính năng & Phím tắt Toàn cục",
+                    ))
+                    .size(14.0)
+                    .strong(),
+                    tr(
+                        "Click any shortcut pill and press a new key combination on your keyboard (Press Esc to cancel).",
+                        "Nhấp vào ô phím tắt bất kỳ rồi nhấn tổ hợp phím mới trên bàn phím để thay đổi (Nhấn Esc để hủy).",
+                    ),
+                );
+            },
+        );
+        thin_divider(ui);
 
             // 1. Toggle Main Dashboard
             setting_row_split(
@@ -715,88 +739,108 @@ impl DashboardState {
             );
             thin_divider(ui);
 
-            // Screenshot Save Folder Setting Row
+            // Screenshot Save Folder Preset Row
             setting_row_split(
                 ui,
                 |ui| {
-                    ui.horizontal(|ui| {
-                        if secondary_button(ui, "Desktop").clicked() {
-                            self.input_cfg.screenshot_save_directory = "~/Desktop".to_string();
-                            *feat_changed = true;
-                        }
-                        if secondary_button(ui, "Downloads").clicked() {
-                            self.input_cfg.screenshot_save_directory = "~/Downloads".to_string();
-                            *feat_changed = true;
-                        }
-                        if secondary_button(ui, "Pictures").clicked() {
-                            self.input_cfg.screenshot_save_directory =
-                                "~/Pictures/Screenshots".to_string();
-                            *feat_changed = true;
-                        }
-                        if secondary_button(ui, tr("📁 Chọn thư mục...", "📁 Browse...")).clicked()
-                        {
-                            if let Some(folder) = core_input::pick_folder_dialog(Some(
-                                &self.input_cfg.screenshot_save_directory,
-                            )) {
-                                self.input_cfg.screenshot_save_directory = folder;
-                                *feat_changed = true;
-                            }
-                        }
-                    });
+                    if secondary_button(ui, "Pictures").clicked() {
+                        self.input_cfg.screenshot_save_directory =
+                            "~/Pictures/Screenshots".to_string();
+                        *feat_changed = true;
+                    }
+                    if secondary_button(ui, "Downloads").clicked() {
+                        self.input_cfg.screenshot_save_directory = "~/Downloads".to_string();
+                        *feat_changed = true;
+                    }
+                    if secondary_button(ui, "Desktop").clicked() {
+                        self.input_cfg.screenshot_save_directory = "~/Desktop".to_string();
+                        *feat_changed = true;
+                    }
                 },
                 |ui| {
                     label_with_tip(
                         ui,
                         RichText::new(tr(
                             "Screenshot Save Folder",
-                            "Thư mục Lưu Ảnh chụp màn hình",
+                            "Thư mục Lưu Ảnh chụp",
                         ))
                         .size(12.5)
                         .strong(),
                         tr(
-                            "Thư mục lưu file ảnh chụp màn hình khi bấm nút Lưu PNG hoặc phím tắt Cmd+S.",
                             "Directory where screenshot PNG files are saved when clicking Save PNG or pressing Cmd+S.",
+                            "Thư mục lưu file ảnh chụp màn hình khi bấm nút Lưu PNG hoặc phím tắt Cmd+S.",
                         ),
                     );
                 },
             );
 
-            // Visible Path Bar displaying the current folder path
-            ui.add_space(2.0);
-            ui.horizontal(|ui| {
-                let p = palette();
-                let resolved = core_clipboard::resolve_save_dir(Some(&self.input_cfg.screenshot_save_directory));
-
-                ui.label(
-                    RichText::new(tr("Đường dẫn:", "Path:"))
-                        .size(11.5)
-                        .color(p.text_secondary),
-                );
-
-                let edit_resp = ui.add(
-                    egui::TextEdit::singleline(&mut self.input_cfg.screenshot_save_directory)
-                        .desired_width(ui.available_width() - 145.0)
-                        .font(egui::TextStyle::Monospace),
-                );
-                if edit_resp.changed() {
+            // Visible Path Bar displaying the current folder path (overflow-free via setting_row_split)
+            ui.add_space(4.0);
+            let p = palette();
+            let mut browse_clicked = false;
+            let mut open_clicked = false;
+            let mut copy_clicked = false;
+            setting_row_split(
+                ui,
+                |ui| {
+                    if secondary_button(ui, "📋 Copy")
+                        .on_hover_text(tr(
+                            "Copy this folder path",
+                            "Sao chép đường dẫn này",
+                        ))
+                        .clicked()
+                    {
+                        copy_clicked = true;
+                    }
+                    if secondary_button(ui, tr("↗ Open", "↗ Mở"))
+                        .on_hover_text(tr(
+                            "Open this folder in Finder",
+                            "Mở thư mục này trong Finder",
+                        ))
+                        .clicked()
+                    {
+                        open_clicked = true;
+                    }
+                    if secondary_button(ui, tr("📁 Browse...", "📁 Chọn...")).clicked() {
+                        browse_clicked = true;
+                    }
+                },
+                |ui| {
+                    ui.label(
+                        RichText::new(tr("Path:", "Đường dẫn:"))
+                            .size(11.5)
+                            .color(p.text_secondary),
+                    );
+                    let text_w = ui.available_width().max(50.0);
+                    let edit_resp = ui.add(
+                        egui::TextEdit::singleline(&mut self.input_cfg.screenshot_save_directory)
+                            .desired_width(text_w)
+                            .font(egui::TextStyle::Monospace),
+                    );
+                    if edit_resp.changed() {
+                        *feat_changed = true;
+                    }
+                },
+            );
+            if browse_clicked {
+                if let Some(folder) =
+                    core_input::pick_folder_dialog(Some(&self.input_cfg.screenshot_save_directory))
+                {
+                    self.input_cfg.screenshot_save_directory = folder;
                     *feat_changed = true;
                 }
-
-                if secondary_button(ui, tr("↗ Mở", "↗ Open"))
-                    .on_hover_text(tr("Mở thư mục này trong Finder", "Open this folder in Finder"))
-                    .clicked()
-                {
-                    let _ = std::process::Command::new("open")
-                        .arg(&resolved)
-                        .spawn();
+            }
+            if open_clicked || copy_clicked {
+                let resolved = core_clipboard::resolve_save_dir(Some(
+                    &self.input_cfg.screenshot_save_directory,
+                ));
+                if open_clicked {
+                    let _ = std::process::Command::new("open").arg(&resolved).spawn();
                 }
-                if secondary_button(ui, tr("📋 Copy", "📋 Copy"))
-                    .on_hover_text(tr("Sao chép đường dẫn này", "Copy this folder path"))
-                    .clicked()
-                {
+                if copy_clicked {
                     let _ = core_clipboard::copy_text_to_clipboard(&resolved.to_string_lossy());
                 }
-            });
+            }
             ui.add_space(2.0);
             thin_divider(ui);
 
@@ -870,46 +914,44 @@ impl DashboardState {
                     );
                 },
             );
-        });
     }
 
-    fn render_settings_mouse_card(
+    fn render_settings_mouse_card_body(
         &mut self,
         ui: &mut egui::Ui,
         feat_changed: &mut bool,
         jump_to_mouse: &mut bool,
     ) {
-        card_frame().show(ui, |ui| {
-            setting_row_split(
-                ui,
-                |ui| {
-                    if secondary_button(
-                        ui,
-                        tr("Detailed Mouse Settings →", "Cấu hình chi tiết →"),
-                    )
-                    .clicked()
-                    {
-                        *jump_to_mouse = true;
-                    }
-                },
-                |ui| {
-                    label_with_tip(
-                        ui,
-                        RichText::new(tr(
-                            "🖱 External Mouse, Scroll & F3 Key",
-                            "🖱 Chuột rời, Cuộn trang & Phím F3",
-                        ))
-                        .size(14.0)
-                        .strong(),
-                        "",
-                    );
-                },
-            );
-            thin_divider(ui);
+        setting_row_split(
+            ui,
+            |ui| {
+                if secondary_button(
+                    ui,
+                    tr("Detailed Mouse Settings →", "Cấu hình chi tiết →"),
+                )
+                .clicked()
+                {
+                    *jump_to_mouse = true;
+                }
+            },
+            |ui| {
+                label_with_tip(
+                    ui,
+                    RichText::new(tr(
+                        "🖱 External Mouse, Scroll & F3 Key",
+                        "🖱 Chuột rời, Cuộn trang & Phím F3",
+                    ))
+                    .size(14.0)
+                    .strong(),
+                    "",
+                );
+            },
+        );
+        thin_divider(ui);
 
-            let row_w = ui.available_width();
-            let combo_w = (row_w * 0.42).clamp(140.0, 235.0);
-            let chord_combo_w = (row_w * 0.35).clamp(125.0, 190.0);
+        let row_w = ui.available_width();
+        let combo_w = (row_w * 0.40).clamp(135.0, 205.0);
+        let chord_combo_w = (row_w * 0.34).clamp(120.0, 180.0);
 
             // 1. External Mouse Master
             setting_row_split(
@@ -1189,29 +1231,33 @@ impl DashboardState {
                     );
                 },
             );
-        });
     }
 
-    fn render_settings_autostart_card(
+    fn render_settings_autostart_card_body(
         &mut self,
         ui: &mut egui::Ui,
         proxy: &EventLoopProxy<AppUserEvent>,
     ) {
-        card_frame().show(ui, |ui| {
-            label_with_tip(
-                ui,
-                RichText::new(tr(
-                    "⚙ Launch at Login & Appearance",
-                    "⚙ Khởi động cùng hệ thống & Ngôn ngữ",
-                ))
-                .size(14.0)
-                .strong(),
-                tr(
-                    "Uses a standard macOS LaunchAgent plist in ~/Library/LaunchAgents.",
-                    "Cấu hình tự động chạy Mac Omni Tool ngầm ngay khi bạn đăng nhập vào macOS.",
-                ),
-            );
-            thin_divider(ui);
+        setting_row_split(
+            ui,
+            |_ui| {},
+            |ui| {
+                label_with_tip(
+                    ui,
+                    RichText::new(tr(
+                        "⚙ Launch at Login & Appearance",
+                        "⚙ Khởi động cùng hệ thống & Ngôn ngữ",
+                    ))
+                    .size(14.0)
+                    .strong(),
+                    tr(
+                        "Uses a standard macOS LaunchAgent plist in ~/Library/LaunchAgents.",
+                        "Cấu hình tự động chạy Mac Omni Tool ngầm ngay khi bạn đăng nhập vào macOS.",
+                    ),
+                );
+            },
+        );
+        thin_divider(ui);
 
             let mut auto_en = self.autostart.enabled;
             let mut auto_min = self.autostart.start_minimized;
@@ -1377,38 +1423,58 @@ impl DashboardState {
             );
             thin_divider(ui);
 
-            // 5. Auto-check updates
+            // 5. Notify when a new version is available (never auto-updates)
+            let mut check_now_clicked = false;
+            let mut auto_upd_toggled: Option<bool> = None;
             setting_row_split(
                 ui,
                 |ui| {
                     if secondary_button(ui, tr("🔍 Check Now", "🔍 Kiểm tra")).clicked() {
-                        self.trigger_update_check_async(true);
-                        self.show_about_modal = true;
+                        check_now_clicked = true;
                     }
-                    if toggle_switch(ui, &mut self.input_cfg.auto_check_updates).changed() {
-                        self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+                    let mut auto_chk = self.input_cfg.auto_check_updates;
+                    if toggle_switch(ui, &mut auto_chk).changed() {
+                        auto_upd_toggled = Some(auto_chk);
                     }
                 },
                 |ui| {
                     label_with_tip(
                         ui,
                         RichText::new(tr(
-                            "Auto-check GitHub for Updates",
-                            "Tự động kiểm tra cập nhật mới",
+                            "🔔 Notify When New Version Available",
+                            "🔔 Thông báo khi có phiên bản mới",
                         ))
                         .size(12.5)
                         .strong(),
-                        "",
+                        tr(
+                            "Only checks and notifies you when a new release is out. Never updates automatically without your confirmation.",
+                            "Chỉ kiểm tra và báo cho bạn biết khi có bản mới. Ứng dụng tuyệt đối không tự động cập nhật nếu bạn chưa xác nhận.",
+                        ),
                     );
                 },
             );
-        });
+            if check_now_clicked {
+                self.trigger_update_check_async(true);
+                self.show_about_modal = true;
+            }
+            if let Some(enabled) = auto_upd_toggled {
+                self.input_cfg.auto_check_updates = enabled;
+                if enabled {
+                    self.input_cfg.skipped_update_version.clear();
+                    self.dismissed_update_banner = false;
+                    self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+                    self.trigger_update_check_async(true);
+                } else {
+                    self.dismissed_update_banner = true;
+                    *self.update_result.lock().unwrap() = None;
+                    self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+                }
+            }
     }
 
-    fn render_settings_permissions_card(&mut self, ui: &mut egui::Ui) {
+    fn render_settings_permissions_card_body(&mut self, ui: &mut egui::Ui) {
         let p = palette();
-        card_frame().show(ui, |ui| {
-            setting_row_split(
+        setting_row_split(
                 ui,
                 |ui| {
                     if secondary_button(ui, tr("↺ Reset TCC", "↺ Reset Quyền"))
@@ -1572,7 +1638,6 @@ impl DashboardState {
                     .color(p.text_secondary),
                 );
             });
-        });
     }
 
     fn render_settings_about_left(&self, ui: &mut egui::Ui) {
@@ -1604,6 +1669,25 @@ impl DashboardState {
                         p.success,
                         p.success_soft,
                     );
+                    if !self.input_cfg.auto_check_updates {
+                        badge_pill(
+                            ui,
+                            tr("🔕 Update Checks Off", "🔕 Đã tắt thông báo cập nhật"),
+                            p.text_secondary,
+                            p.bg_input,
+                        );
+                    } else if !self.input_cfg.skipped_update_version.is_empty() {
+                        badge_pill(
+                            ui,
+                            &format!(
+                                "📌 {} v{}",
+                                tr("Skipped", "Đã bỏ qua"),
+                                self.input_cfg.skipped_update_version
+                            ),
+                            p.text_secondary,
+                            p.bg_input,
+                        );
+                    }
                 });
                 ui.label(
                     RichText::new(tr(
@@ -1617,8 +1701,8 @@ impl DashboardState {
         });
 
         ui.add_space(6.0);
-        ui.columns(2, |sub| {
-            sub_card_frame().show(&mut sub[0], |ui| {
+        equal_sub_card_columns(ui, "about_meta_subcards", 10.0, 2, |idx, ui| match idx {
+            0 => {
                 ui.label(
                     RichText::new(tr("👤 Author / Developer", "👤 Tác giả / Phát triển"))
                         .size(10.5)
@@ -1629,8 +1713,8 @@ impl DashboardState {
                         .size(12.0)
                         .strong(),
                 );
-            });
-            sub_card_frame().show(&mut sub[1], |ui| {
+            }
+            _ => {
                 ui.label(
                     RichText::new(tr("⚡ Architecture", "⚡ Kiến trúc"))
                         .size(10.5)
@@ -1642,7 +1726,7 @@ impl DashboardState {
                         .strong()
                         .color(p.accent_text),
                 );
-            });
+            }
         });
     }
 
