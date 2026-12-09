@@ -2883,4 +2883,77 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn test_hardware_header_combobox_aligns_with_buttons() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(load_macos_vietnamese_fonts());
+        apply_omni_theme(&ctx);
+
+        let mut refresh_rect = Rect::NOTHING;
+        let mut auto_rect = Rect::NOTHING;
+        let mut combo_rect = Rect::NOTHING;
+        let mut interval_sec = 3u64;
+
+        let raw = egui::RawInput {
+            max_texture_side: Some(2048),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 400.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 28.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(RichText::new("Phần cứng & Tiến trình").size(16.5).strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            refresh_rect = secondary_button(ui, "Làm mới").rect;
+                            auto_rect = primary_button(ui, "● Tự động").rect;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(64.0, 27.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().interact_size.y = 27.0;
+                                    ui.spacing_mut().button_padding = egui::vec2(8.0, 5.5);
+                                    combo_rect = egui::ComboBox::from_id_salt("test_hw_interval")
+                                        .width(64.0)
+                                        .selected_text(
+                                            RichText::new(format!("{}s", interval_sec))
+                                                .size(12.5)
+                                                .strong(),
+                                        )
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut interval_sec, 3, "3s");
+                                        })
+                                        .response
+                                        .rect;
+                                },
+                            );
+                        });
+                    },
+                );
+            });
+        });
+
+        assert!(
+            (combo_rect.center().y - auto_rect.center().y).abs() <= 1.0
+                && (combo_rect.center().y - refresh_rect.center().y).abs() <= 1.0,
+            "Expected ComboBox center.y ({:.2}) to match auto ({:.2}) and refresh ({:.2})",
+            combo_rect.center().y,
+            auto_rect.center().y,
+            refresh_rect.center().y
+        );
+        assert!(
+            (combo_rect.height() - auto_rect.height()).abs() <= 1.5
+                && (combo_rect.height() - refresh_rect.height()).abs() <= 1.5,
+            "Expected ComboBox height ({:.2}) to match auto ({:.2}) and refresh ({:.2})",
+            combo_rect.height(),
+            auto_rect.height(),
+            refresh_rect.height()
+        );
+    }
 }

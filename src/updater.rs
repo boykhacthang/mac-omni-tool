@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const LATEST_MANIFEST_URL: &str =
@@ -353,37 +354,88 @@ pub fn download_and_install_update(zip_url: &str, expected_sha256: &str) -> Resu
         .arg(&extracted_app)
         .status();
 
-    // 5. Spawn detached shell script using positional arguments ($1, $2, $3) to prevent shell injection
+    // 5. Spawn fully detached shell script (new session via setsid + null stdio)
+    // using positional arguments ($1..$4) so it survives parent exit, waits for OLD_PID
+    // to terminate completely before overwriting/relaunching, and avoids LaunchServices single-instance races.
     let script_path = staging_dir.join("apply_update.sh");
-    let script_content = "\
+    let script_content = build_apply_update_script();
+    std::fs::write(&script_path, script_content)
+        .map_err(|e| format!("Failed to write update helper script: {}", e))?;
+
+    let mut cmd = Command::new("/bin/zsh");
+    cmd.arg(&script_path)
+        .arg(&target_app)
+        .arg(&extracted_app)
+        .arg(&staging_dir)
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    cmd.spawn()
+        .map_err(|e| format!("Failed to launch update helper script: {}", e))?;
+
+    Ok(target_app.to_string_lossy().to_string())
+}
+
+fn build_apply_update_script() -> &'static str {
+    "\
 #!/usr/bin/env zsh\n\
 TARGET_APP=\"$1\"\n\
 SOURCE_APP=\"$2\"\n\
 STAGING_DIR=\"$3\"\n\
+OLD_PID=\"$4\"\n\
+LOG_FILE=\"/tmp/mac_omni_update.log\"\n\
+exec >\"$LOG_FILE\" 2>&1\n\
+echo \"[$(date)] Starting update: old_pid=$OLD_PID target=$TARGET_APP\"\n\
 if [[ -z \"$TARGET_APP\" || -z \"$SOURCE_APP\" || -z \"$STAGING_DIR\" ]]; then\n\
+  echo \"Missing required update arguments\"\n\
   exit 1\n\
 fi\n\
-sleep 0.6\n\
+if [[ -n \"$OLD_PID\" && \"$OLD_PID\" -gt 1 ]] 2>/dev/null; then\n\
+  for i in {1..30}; do\n\
+    if ! kill -0 \"$OLD_PID\" 2>/dev/null; then\n\
+      break\n\
+    fi\n\
+    sleep 0.1\n\
+  done\n\
+  if kill -0 \"$OLD_PID\" 2>/dev/null; then\n\
+    echo \"Old PID $OLD_PID still running, sending SIGTERM...\"\n\
+    kill -TERM \"$OLD_PID\" 2>/dev/null || true\n\
+    for i in {1..20}; do\n\
+      if ! kill -0 \"$OLD_PID\" 2>/dev/null; then\n\
+        break\n\
+      fi\n\
+      sleep 0.1\n\
+    done\n\
+  fi\n\
+  if kill -0 \"$OLD_PID\" 2>/dev/null; then\n\
+    echo \"Old PID $OLD_PID still running, sending SIGKILL...\"\n\
+    kill -KILL \"$OLD_PID\" 2>/dev/null || true\n\
+    sleep 0.2\n\
+  fi\n\
+fi\n\
+sleep 0.2\n\
 mkdir -p \"$TARGET_APP\"\n\
 ditto \"$SOURCE_APP\" \"$TARGET_APP\"\n\
 xattr -cr \"$TARGET_APP\" 2>/dev/null || true\n\
 codesign --force --deep --sign - --identifier \"com.khacthang.mac-omni-tool\" -r='designated => identifier \"com.khacthang.mac-omni-tool\"' \"$TARGET_APP\" 2>/dev/null || true\n\
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \"$TARGET_APP\" 2>/dev/null || true\n\
 touch \"$TARGET_APP\"\n\
-open \"$TARGET_APP\"\n\
-rm -rf \"$STAGING_DIR\" 2>/dev/null || true\n";
-    std::fs::write(&script_path, script_content)
-        .map_err(|e| format!("Failed to write update helper script: {}", e))?;
-
-    Command::new("/bin/zsh")
-        .arg(&script_path)
-        .arg(&target_app)
-        .arg(&extracted_app)
-        .arg(&staging_dir)
-        .spawn()
-        .map_err(|e| format!("Failed to launch update helper script: {}", e))?;
-
-    Ok(target_app.to_string_lossy().to_string())
+if ! open -n \"$TARGET_APP\"; then\n\
+  echo \"open -n failed, retrying open...\"\n\
+  if ! open \"$TARGET_APP\"; then\n\
+    echo \"open failed, launching executable directly...\"\n\
+    nohup \"$TARGET_APP/Contents/MacOS/mac-omni-tool\" >/dev/null 2>&1 &\n\
+  fi\n\
+fi\n\
+rm -rf \"$STAGING_DIR\" 2>/dev/null || true\n\
+echo \"[$(date)] Update finished successfully.\"\n"
 }
 
 #[cfg(test)]
@@ -413,5 +465,10 @@ mod tests {
         assert!(!is_allowed_update_url("https://github.com/boykhacthang/mac-omni-tool/../other/file.zip"));
         assert!(is_valid_sha256_hex("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
         assert!(!is_valid_sha256_hex("not-a-valid-sha256"));
+
+        let script = build_apply_update_script();
+        assert!(script.contains("OLD_PID=\"$4\""));
+        assert!(script.contains("kill -0 \"$OLD_PID\""));
+        assert!(script.contains("open -n \"$TARGET_APP\""));
     }
 }

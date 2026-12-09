@@ -1,9 +1,9 @@
 {
-  "version": "2.3.5",
+  "version": "2.3.6",
   "published_at": "2026-12-09",
-  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.5/MacOmniTool-v2.3.5-macOS.zip",
-  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.5/MacOmniTool-v2.3.5-Installer.dmg",
-  "sha256_zip": "32cc82da6980b7aaaf4e0790ad9f87063f7de49853703c9b659236ea4561143c",
-  "notes_en": "v2.3.5: Fixed Dashboard occasionally opening at 2x scale with pixelated/corrupted text on Retina displays when reopened from the Menu Bar popup; synchronized Retina scale factor & CAMetalLayer configuration and increased font atlas max texture size to 2048px.",
-  "notes_vi": "v2.3.5: S\u1eeda tri\u1ec7t \u0111\u1ec3 l\u1ed7i giao di\u1ec7n Dashboard b\u1ecb ph\u00f3ng to 2x v\u00e0 v\u1ee1/nh\u00f2e ch\u1eef tr\u00ean m\u00e0n h\u00ecnh Retina khi m\u1edf l\u1ea1i t\u1eeb Menu Bar popup; \u0111\u1ed3ng b\u1ed9 Retina scale factor & CAMetalLayer v\u00e0 t\u0103ng k\u00edch th\u01b0\u1edbc font atlas l\u00ean 2048px."
+  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-macOS.zip",
+  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-Installer.dmg",
+  "sha256_zip": "6317611f2c5b4515b16b32faf5ee5bebe6808f5a5fceff3dad468c6ae34846c4",
+  "notes_en": "v2.3.6: Fixed Dashboard occasionally opening at 2x scale with pixelated text on Retina displays when reopened from the Menu Bar popup, aligned the Hardware header ComboBox controls with adjacent buttons, and fixed the auto-updater script to run detached, wait for old PID exit, and reliably relaunch the updated app.",
+  "notes_vi": "v2.3.6: S\u1eeda tri\u1ec7t \u0111\u1ec3 l\u1ed7i Dashboard ph\u00f3ng to 2x & v\u1ee1 ch\u1eef tr\u00ean m\u00e0n h\u00ecnh Retina khi m\u1edf t\u1eeb Menu Bar popup, c\u0103n th\u1eb3ng h\u00e0ng ComboBox (3s / Top) v\u1edbi n\u00fat T\u1ef1 \u0111\u1ed9ng & L\u00e0m m\u1edbi \u1edf tab Ph\u1ea7n c\u1ee9ng, v\u00e0 s\u1eeda c\u01a1 ch\u1ebf t\u1ef1 \u0111\u1ed9ng c\u1eadp nh\u1eadt ch\u1edd ti\u1ebfn tr\u00ecnh c\u0169 tho\u00e1t ho\u00e0n to\u00e0n r\u1ed3i t\u1ef1 m\u1edf l\u1ea1i app \u1ed5n \u0111\u1ecbnh."
 }

@@ -1547,54 +1547,74 @@ impl DashboardState {
         let p = palette();
 
         // 1. Page Header
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(tr("Hardware & Processes", "Phần cứng & Tiến trình"))
-                    .size(16.5)
-                    .strong()
-                    .color(p.text_primary),
-            );
-            tip_badge(
-                ui,
-                tr(
-                    "Monitor real-time CPU, GPU, RAM, SSD, Network I/O, Apple Silicon thermal sensors, and manage running processes.",
-                    "Theo dõi trực tiếp CPU, GPU, RAM, Nhiệt độ cảm biến Apple Silicon, Pin, Ổ cứng, Mạng và đóng các tiến trình treo.",
-                ),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if secondary_button(ui, tr("Refresh", "Làm mới")).clicked() {
-                    self.hw_data = Some(core_monitor::get_hardware_dashboard(
-                        &self.hw_sort_by,
-                        self.hw_limit,
-                    ));
-                    self.last_hw_refresh = Instant::now();
-                }
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), 28.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.label(
+                    RichText::new(tr("Hardware & Processes", "Phần cứng & Tiến trình"))
+                        .size(16.5)
+                        .strong()
+                        .color(p.text_primary),
+                );
+                tip_badge(
+                    ui,
+                    tr(
+                        "Monitor real-time CPU, GPU, RAM, SSD, Network I/O, Apple Silicon thermal sensors, and manage running processes.",
+                        "Theo dõi trực tiếp CPU, GPU, RAM, Nhiệt độ cảm biến Apple Silicon, Pin, Ổ cứng, Mạng và đóng các tiến trình treo.",
+                    ),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if secondary_button(ui, tr("Refresh", "Làm mới")).clicked() {
+                        self.hw_data = Some(core_monitor::get_hardware_dashboard(
+                            &self.hw_sort_by,
+                            self.hw_limit,
+                        ));
+                        self.last_hw_refresh = Instant::now();
+                    }
 
-                let auto_lbl = if self.hw_auto_refresh {
-                    tr("● Auto", "● Tự động")
-                } else {
-                    tr("⏸ Paused", "⏸ Tạm dừng")
-                };
-                if (if self.hw_auto_refresh {
-                    primary_button(ui, auto_lbl)
-                } else {
-                    secondary_button(ui, auto_lbl)
-                })
-                .clicked()
-                {
-                    self.hw_auto_refresh = !self.hw_auto_refresh;
-                }
+                    let auto_lbl = if self.hw_auto_refresh {
+                        tr("● Auto", "● Tự động")
+                    } else {
+                        tr("⏸ Paused", "⏸ Tạm dừng")
+                    };
+                    if (if self.hw_auto_refresh {
+                        primary_button(ui, auto_lbl)
+                    } else {
+                        secondary_button(ui, auto_lbl)
+                    })
+                    .clicked()
+                    {
+                        self.hw_auto_refresh = !self.hw_auto_refresh;
+                    }
 
-                ComboBox::from_id_salt("hw_interval_combo")
-                    .width(64.0)
-                    .selected_text(format!("{}s", self.hw_interval_sec))
-                    .show_ui(ui, |ui| {
-                        for sec in [2u64, 3, 5, 10] {
-                            ui.selectable_value(&mut self.hw_interval_sec, sec, format!("{}s", sec));
-                        }
-                    });
-            });
-        });
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(64.0, 27.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().interact_size.y = 27.0;
+                            ui.spacing_mut().button_padding = egui::vec2(8.0, 5.5);
+                            ComboBox::from_id_salt("hw_interval_combo")
+                                .width(64.0)
+                                .selected_text(
+                                    RichText::new(format!("{}s", self.hw_interval_sec))
+                                        .size(12.5)
+                                        .strong(),
+                                )
+                                .show_ui(ui, |ui| {
+                                    for sec in [2u64, 3, 5, 10] {
+                                        ui.selectable_value(
+                                            &mut self.hw_interval_sec,
+                                            sec,
+                                            format!("{}s", sec),
+                                        );
+                                    }
+                                });
+                        },
+                    );
+                });
+            },
+        );
 
         ui.add_space(6.0);
 
@@ -1670,26 +1690,39 @@ impl DashboardState {
                         p.warning_soft,
                     );
                 } else {
-                    ComboBox::from_id_salt("hw_limit_combo")
-                        .width(68.0)
-                        .selected_text(format!("Top {}", self.hw_limit))
-                        .show_ui(ui, |ui| {
-                            for lim in [15usize, 20, 30, 50] {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.hw_limit,
-                                        lim,
-                                        format!("Top {}", lim),
-                                    )
-                                    .changed()
-                                {
-                                    self.hw_data = Some(core_monitor::get_hardware_dashboard(
-                                        &self.hw_sort_by,
-                                        self.hw_limit,
-                                    ));
-                                }
-                            }
-                        });
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(72.0, 27.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().interact_size.y = 27.0;
+                            ui.spacing_mut().button_padding = egui::vec2(8.0, 5.5);
+                            ComboBox::from_id_salt("hw_limit_combo")
+                                .width(72.0)
+                                .selected_text(
+                                    RichText::new(format!("Top {}", self.hw_limit))
+                                        .size(12.5)
+                                        .strong(),
+                                )
+                                .show_ui(ui, |ui| {
+                                    for lim in [15usize, 20, 30, 50] {
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.hw_limit,
+                                                lim,
+                                                format!("Top {}", lim),
+                                            )
+                                            .changed()
+                                        {
+                                            self.hw_data =
+                                                Some(core_monitor::get_hardware_dashboard(
+                                                    &self.hw_sort_by,
+                                                    self.hw_limit,
+                                                ));
+                                        }
+                                    }
+                                });
+                        },
+                    );
 
                     pill_tabs_frame().show(ui, |ui| {
                         ui.horizontal(|ui| {
