@@ -301,6 +301,7 @@ pub struct WindowGpuSurface {
     pub fonts_loaded: bool,
     pub transparent: bool,
     pub last_theme_light: Option<bool>,
+    pub last_scale_factor: Option<f32>,
     pub msaa_samples: u32,
     pub msaa_view: Option<wgpu::TextureView>,
     pub msaa_size: (u32, u32),
@@ -314,9 +315,9 @@ impl WindowGpuSurface {
             egui_ctx.clone(),
             viewport_id,
             window.as_ref(),
-            Some(window.scale_factor() as f32),
+            Some((window.scale_factor() as f32).max(1.0)),
             None,
-            Some(1024),
+            Some(2048),
         );
 
         let surface_format = wgpu::TextureFormat::Bgra8Unorm;
@@ -350,6 +351,7 @@ impl WindowGpuSurface {
             fonts_loaded: false,
             transparent,
             last_theme_light: None,
+            last_scale_factor: None,
             msaa_samples: 1,
             msaa_view: None,
             msaa_size: (0, 0),
@@ -440,8 +442,12 @@ impl WindowGpuSurface {
                         .unwrap_or(wgpu::CompositeAlphaMode::Auto)
                 };
 
+                // Never call `egui_ctx.set_pixels_per_point(sf)` before the first `run()` pass:
+                // in egui 0.29, `set_pixels_per_point(sf)` computes `zoom_factor = sf / native_pixels_per_point.unwrap_or(1.0)`,
+                // which turns `zoom_factor` into `2.0` on Retina (resulting in 4.0x pixels_per_point!).
+                // Instead keep `zoom_factor == 1.0` and let `native_pixels_per_point` drive Retina scaling.
                 let sf = (self.window.scale_factor() as f32).max(1.0);
-                self.egui_ctx.set_pixels_per_point(sf);
+                self.egui_ctx.set_zoom_factor(1.0);
                 let viewport_id = self.egui_ctx.viewport_id();
                 self.egui_state = egui_winit::State::new(
                     self.egui_ctx.clone(),
@@ -449,17 +455,18 @@ impl WindowGpuSurface {
                     self.window.as_ref(),
                     Some(sf),
                     None,
-                    Some(1024),
+                    Some(2048),
                 );
+                unsafe {
+                    crate::macos_window::optimize_nswindow_metal_layer(&self.window);
+                }
                 let size = self.window.inner_size();
                 self.config.format = format;
                 self.config.alpha_mode = alpha_mode;
                 self.config.width = size.width.max(1);
                 self.config.height = size.height.max(1);
                 surface.configure(&gpu.device, &self.config);
-                unsafe {
-                    crate::macos_window::optimize_nswindow_metal_layer(&self.window);
-                }
+                self.last_scale_factor = Some(sf);
                 self.surface = Some(surface);
             }
         }
@@ -491,12 +498,13 @@ impl WindowGpuSurface {
             self.egui_ctx.clone(),
             viewport_id,
             self.window.as_ref(),
-            Some(self.window.scale_factor() as f32),
+            Some((self.window.scale_factor() as f32).max(1.0)),
             None,
-            Some(1024),
+            Some(2048),
         );
         self.fonts_loaded = false;
         self.last_theme_light = None;
+        self.last_scale_factor = None;
         if trim_queue {
             gpu.trim_command_queue();
         }
@@ -511,14 +519,21 @@ impl WindowGpuSurface {
             return;
         }
         let sf = (self.window.scale_factor() as f32).max(1.0);
-        self.egui_ctx.set_pixels_per_point(sf);
+        self.last_scale_factor = Some(sf);
+        let viewport_id = self.egui_ctx.viewport_id();
+        self.egui_state
+            .egui_input_mut()
+            .viewports
+            .entry(viewport_id)
+            .or_default()
+            .native_pixels_per_point = Some(sf);
         self.config.width = width;
         self.config.height = height;
         if let Some(surface) = &self.surface {
-            surface.configure(&gpu.device, &self.config);
             unsafe {
                 crate::macos_window::optimize_nswindow_metal_layer(&self.window);
             }
+            surface.configure(&gpu.device, &self.config);
         }
     }
 
@@ -569,7 +584,11 @@ impl WindowGpuSurface {
         if win_size.width == 0 || win_size.height == 0 {
             return std::time::Duration::MAX;
         }
-        if win_size.width != self.config.width || win_size.height != self.config.height {
+        let scale_factor = (self.window.scale_factor() as f32).max(1.0);
+        if win_size.width != self.config.width
+            || win_size.height != self.config.height
+            || self.last_scale_factor != Some(scale_factor)
+        {
             self.resize(gpu, win_size.width, win_size.height);
         }
 
@@ -2810,5 +2829,58 @@ mod tests {
             should_notify("2.10.0"),
             "Newer version 2.10.0 must not be suppressed by skip of 2.9.0"
         );
+    }
+
+    #[test]
+    fn test_retina_reopen_preserves_zoom_factor_one_and_crisp_dpi() {
+        // Regression test: calling `egui_ctx.set_pixels_per_point(2.0)` before the first frame
+        // (when `native_pixels_per_point()` is `None`) causes `egui` to set `zoom_factor = 2.0`,
+        // making `pixels_per_point = 4.0` (2x oversized UI + overflowing font atlas) if `resize()`
+        // does not fire afterwards. Keeping `zoom_factor = 1.0` and driving Retina DPI solely via
+        // `native_pixels_per_point` guarantees crisp 2.0x scaling on every reopen.
+        let ctx = egui::Context::default();
+        ctx.set_fonts(load_macos_vietnamese_fonts());
+        apply_omni_theme(&ctx);
+        ctx.set_zoom_factor(1.0);
+
+        let logical_size = egui::vec2(1080.0, 840.0);
+        let native_sf = 2.0_f32;
+
+        for frame_idx in 0..3 {
+            let mut raw = egui::RawInput {
+                max_texture_side: Some(2048),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, logical_size)),
+                ..Default::default()
+            };
+            raw.viewports
+                .entry(ctx.viewport_id())
+                .or_default()
+                .native_pixels_per_point = Some(native_sf);
+
+            let out = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.heading("Mac Omni Tool — Bảng điều khiển");
+                    ui.label("Kiểm tra độ nét chữ tiếng Việt trên màn hình Retina 2x");
+                });
+            });
+
+            assert_eq!(
+                ctx.zoom_factor(),
+                1.0,
+                "Frame {} zoom_factor must remain 1.0 on Retina reopen",
+                frame_idx
+            );
+            assert_eq!(
+                out.pixels_per_point, native_sf,
+                "Frame {} pixels_per_point must match native Retina scale_factor 2.0",
+                frame_idx
+            );
+            assert_eq!(
+                ctx.screen_rect().size(),
+                logical_size,
+                "Frame {} screen_rect must preserve full logical dimensions",
+                frame_idx
+            );
+        }
     }
 }

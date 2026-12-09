@@ -3,7 +3,7 @@
 > 🌐 **Language / Ngôn ngữ**: [🇬🇧 English](README.md) | **[🇻🇳 Tiếng Việt](README.vi.md)**
 
 [![Edition](https://img.shields.io/badge/Phiên_bản-Free_Community-10b981?style=flat-square)](#)
-[![Version](https://img.shields.io/badge/Version-2.3.4-3b82f6?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-2.3.5-3b82f6?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/Giấy_phép-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-Apple_Silicon_%26_Intel-000000?style=flat-square&logo=apple)](#)
 [![Built with Rust](https://img.shields.io/badge/Ngôn_ngữ-Rust-dea584?style=flat-square&logo=rust)](#)
@@ -20,11 +20,11 @@ Người dùng chỉ cần tải trực tiếp bộ cài **`.dmg`** hoặc **`.z
 
 | Phiên bản | Trạng thái | 💿 Bộ cài `.dmg` chuẩn macOS | 🗜️ Bản nén `.zip` gọn nhẹ | 📋 Trang Release |
 | :--- | :--- | :--- | :--- | :--- |
-| **v2.3.3** | 🌟 **Mới nhất (Khuyên dùng)** | [**⬇️ Tải `MacOmniTool-v2.3.3-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.3/MacOmniTool-v2.3.3-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.3.3-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.3/MacOmniTool-v2.3.3-macOS.zip) | [GitHub Release v2.3.3](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.3.3) |
-| **v2.3.2** | 📦 **Bản ổn định trước** | [**⬇️ Tải `MacOmniTool-v2.3.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.2/MacOmniTool-v2.3.2-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.3.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.2/MacOmniTool-v2.3.2-macOS.zip) | [GitHub Release v2.3.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.3.2) |
+| **v2.3.5** | 🌟 **Mới nhất (Khuyên dùng)** | [**⬇️ Tải `MacOmniTool-v2.3.5-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.5/MacOmniTool-v2.3.5-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.3.5-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.5/MacOmniTool-v2.3.5-macOS.zip) | [GitHub Release v2.3.5](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.3.5) |
+| **v2.3.4** | 📦 **Bản ổn định trước** | [**⬇️ Tải `MacOmniTool-v2.3.4-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.4/MacOmniTool-v2.3.4-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.3.4-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.4/MacOmniTool-v2.3.4-macOS.zip) | [GitHub Release v2.3.4](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.3.4) |
 
 ### ⚡ Hướng dẫn Cài đặt Nhanh (30 Giây)
-1. Tải file **`MacOmniTool-v2.3.3-Installer.dmg`** ở bảng trên và mở lên.
+1. Tải file **`MacOmniTool-v2.3.5-Installer.dmg`** ở bảng trên và mở lên.
 2. Kéo **`MacOmniTool.app`** thả vào thư mục **`Applications`**.
 3. **Mở khóa lần đầu trên máy Mac mới**: Vì đây là bản cộng đồng miễn phí không thu phí chứng chỉ Apple Developer (\$99/năm), ở lần mở đầu tiên bạn chỉ cần bấm đúp vào file **`Mo-Khoa-App-Tren-May-Moi.command`** có sẵn trong `.dmg` (hoặc chạy lệnh sau trong Terminal):
    ```bash
