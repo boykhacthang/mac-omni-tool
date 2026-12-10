@@ -8,3 +8,7 @@ serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
 
+[[test]]
+name = "live_translate_e2e"
+harness = false
+

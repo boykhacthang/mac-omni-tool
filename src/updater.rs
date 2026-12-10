@@ -7,6 +7,8 @@ use std::process::{Command, Stdio};
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const LATEST_MANIFEST_URL: &str =
     "https://raw.githubusercontent.com/boykhacthang/mac-omni-tool/main/releases/latest.json";
+pub const SHA256SUMS_URL: &str =
+    "https://raw.githubusercontent.com/boykhacthang/mac-omni-tool/main/releases/SHA256SUMS.txt";
 pub const GITHUB_LATEST_API_URL: &str =
     "https://api.github.com/repos/boykhacthang/mac-omni-tool/releases/latest";
 
@@ -102,6 +104,63 @@ fn fetch_manifest_from_raw_github() -> Result<ReleaseManifest, String> {
         .map_err(|e| format!("Invalid latest.json format: {}", e))
 }
 
+fn parse_sha256_for_zip_from_sums(sums_text: &str, version: &str) -> Option<String> {
+    let target_name = format!("MacOmniTool-v{}-macOS.zip", version.trim_start_matches(['v', 'V']));
+    for line in sums_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        let Some(file_part) = parts.next() else {
+            continue;
+        };
+        let clean_hash = hash.trim().to_lowercase();
+        if is_valid_sha256_hex(&clean_hash)
+            && (file_part.ends_with(&target_name) || file_part == target_name)
+        {
+            return Some(clean_hash);
+        }
+    }
+    None
+}
+
+fn fetch_sha256_for_zip_from_sums(version: &str) -> Option<String> {
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let url = format!("{}?t={}", SHA256SUMS_URL, ts);
+    let out = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--max-time",
+            "6",
+            "-H",
+            "Cache-Control: no-cache",
+            &url,
+        ])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    parse_sha256_for_zip_from_sums(&text, version)
+}
+
+pub fn extract_sha256_from_release_body(body: &str) -> Option<String> {
+    for token in body.split(|c: char| !c.is_ascii_hexdigit()) {
+        if is_valid_sha256_hex(token) {
+            return Some(token.to_lowercase());
+        }
+    }
+    None
+}
+
 fn fetch_manifest_from_github_api() -> Result<ReleaseManifest, String> {
     let out = Command::new("curl")
         .args([
@@ -164,12 +223,16 @@ fn fetch_manifest_from_github_api() -> Result<ReleaseManifest, String> {
         }
     }
 
+    let sha256_zip = fetch_sha256_for_zip_from_sums(&tag)
+        .or_else(|| extract_sha256_from_release_body(&body))
+        .unwrap_or_default();
+
     Ok(ReleaseManifest {
         version: tag,
         published_at,
         zip_url,
         dmg_url,
-        sha256_zip: String::new(),
+        sha256_zip,
         notes_en: body.clone(),
         notes_vi: body,
     })
@@ -274,7 +337,13 @@ pub fn download_and_install_update(zip_url: &str, expected_sha256: &str) -> Resu
     }
 
     let expected_clean = expected_sha256.trim().to_lowercase();
-    if !expected_clean.is_empty() && !is_valid_sha256_hex(&expected_clean) {
+    if expected_clean.is_empty() {
+        return Err(
+            "Missing SHA-256 checksum for update verification. Please download manually from GitHub Releases."
+                .to_string(),
+        );
+    }
+    if !is_valid_sha256_hex(&expected_clean) {
         return Err("Invalid SHA-256 checksum format.".to_string());
     }
 
@@ -305,16 +374,14 @@ pub fn download_and_install_update(zip_url: &str, expected_sha256: &str) -> Resu
         return Err("Failed to download update package from GitHub.".to_string());
     }
 
-    // 2. Verify SHA-256 checksum if provided
-    if !expected_clean.is_empty() {
-        let actual_sha = compute_file_sha256(&zip_path)?;
-        if actual_sha != expected_clean {
-            let _ = std::fs::remove_dir_all(&staging_dir);
-            return Err(format!(
-                "SHA-256 checksum mismatch (expected {}, got {}). Update aborted.",
-                expected_clean, actual_sha
-            ));
-        }
+    // 2. Verify SHA-256 checksum (mandatory)
+    let actual_sha = compute_file_sha256(&zip_path)?;
+    if actual_sha != expected_clean {
+        let _ = std::fs::remove_dir_all(&staging_dir);
+        return Err(format!(
+            "SHA-256 checksum mismatch (expected {}, got {}). Update aborted.",
+            expected_clean, actual_sha
+        ));
     }
 
     // 3. Extract the .zip archive using macOS native `ditto`
@@ -470,5 +537,27 @@ mod tests {
         assert!(script.contains("OLD_PID=\"$4\""));
         assert!(script.contains("kill -0 \"$OLD_PID\""));
         assert!(script.contains("open -n \"$TARGET_APP\""));
+    }
+
+    #[test]
+    fn test_updater_requires_sha256_and_parses_checksums() {
+        let valid_url =
+            "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-macOS.zip";
+        let missing_res = download_and_install_update(valid_url, "");
+        assert!(missing_res.is_err());
+        assert!(missing_res.unwrap_err().contains("Missing SHA-256 checksum"));
+
+        let body = "Release notes\nSHA256: E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855\nDone";
+        assert_eq!(
+            extract_sha256_from_release_body(body).as_deref(),
+            Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
+        assert_eq!(extract_sha256_from_release_body("no hash here"), None);
+
+        let sums = "deadbeef  releases/v2.3.5/MacOmniTool-v2.3.5-macOS.zip\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  releases/v2.3.6/MacOmniTool-v2.3.6-macOS.zip\n";
+        assert_eq!(
+            parse_sha256_for_zip_from_sums(sums, "2.3.6").as_deref(),
+            Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
     }
 }

@@ -88,6 +88,22 @@ pub fn reset_duplicate_excludes() -> Vec<String> {
     list
 }
 
+pub fn set_duplicate_excludes(list: Vec<String>) -> Vec<String> {
+    let mut cleaned = Vec::new();
+    for item in list {
+        let trimmed = item.trim().trim_end_matches('/').to_string();
+        if !trimmed.is_empty()
+            && !cleaned
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(&trimmed))
+        {
+            cleaned.push(trimmed);
+        }
+    }
+    save_duplicate_exclude_list(&cleaned);
+    cleaned
+}
+
 /// Detect internal SQL / NoSQL database engine storage files that must NEVER be deleted as duplicates.
 /// Normal `.sql` script/dump files (`*.sql`) return `false` so they are checked normally!
 pub fn is_internal_db_engine_file(path: &Path) -> bool {

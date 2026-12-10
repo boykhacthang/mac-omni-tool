@@ -17,6 +17,7 @@ pub const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
 pub const K_CG_EVENT_LEFT_MOUSE_UP: u32 = 2;
 pub const K_CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
 pub const K_CG_EVENT_RIGHT_MOUSE_UP: u32 = 4;
+pub const K_CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
 pub const K_CG_EVENT_KEY_DOWN: u32 = 10;
 pub const K_CG_EVENT_KEY_UP: u32 = 11;
 pub const K_CG_EVENT_FLAGS_CHANGED: u32 = 12;
@@ -24,6 +25,7 @@ pub const K_CG_EVENT_SCROLL_WHEEL: u32 = 22;
 pub const K_CG_EVENT_OTHER_MOUSE_DOWN: u32 = 25;
 pub const K_CG_EVENT_OTHER_MOUSE_UP: u32 = 26;
 pub const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFFFFFE;
+pub const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFFFFFF;
 
 pub const K_CG_MOUSE_EVENT_BUTTON_NUMBER: u32 = 3;
 pub const K_CG_KEYBOARD_EVENT_KEYCODE: u32 = 9;
@@ -52,6 +54,13 @@ pub const FLAG_CONTROL: u64 = 0x0004_0000;
 pub const FLAG_OPTION: u64 = 0x0008_0000;
 pub const FLAG_COMMAND: u64 = 0x0010_0000;
 
+#[repr(C)]
+#[derive(Debug, Copy, Clone, Default)]
+pub struct CGPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     pub fn CGEventTapCreate(
@@ -68,12 +77,15 @@ extern "C" {
         user_info: *mut c_void,
     ) -> CFMachPortRef;
     pub fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    pub fn CGEventTapIsEnabled(tap: CFMachPortRef) -> bool;
     pub fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
     pub fn CGEventSetIntegerValueField(event: CGEventRef, field: u32, value: i64);
     pub fn CGEventGetDoubleValueField(event: CGEventRef, field: u32) -> f64;
     pub fn CGEventSetDoubleValueField(event: CGEventRef, field: u32, value: f64);
     pub fn CGEventGetFlags(event: CGEventRef) -> u64;
     pub fn CGEventSetFlags(event: CGEventRef, flags: u64);
+    pub fn CGEventCreate(source: *const c_void) -> CGEventRef;
+    pub fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
     pub fn CGEventSourceCreate(state_id: i32) -> *mut c_void;
     pub fn CGEventCreateKeyboardEvent(
         source: *mut c_void,
@@ -103,6 +115,7 @@ extern "C" {
     pub fn CFRunLoopGetCurrent() -> CFRunLoopRef;
     pub fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: *const c_void);
     pub fn CFRunLoopRun();
+    pub fn CFRunLoopStop(rl: CFRunLoopRef);
     pub fn CFRelease(cf: *const c_void);
 }
 

@@ -757,6 +757,22 @@ pub fn format_menubar_title(
     }
 }
 
+pub fn format_menubar_title_with_keep_awake(
+    cfg: &core_input::InputAutomationConfig,
+    stats: &core_monitor::MenuBarQuickStats,
+    keep_awake_active: bool,
+) -> String {
+    let mut title = format_menubar_title(cfg, stats);
+    if keep_awake_active {
+        if title.is_empty() {
+            title = "☕".to_string();
+        } else {
+            title.push_str(" ☕");
+        }
+    }
+    title
+}
+
 pub fn sync_menubar_from_config(cfg: &core_input::InputAutomationConfig) -> (bool, String) {
     let visible = cfg.menubar_enabled && cfg.menubar_display_mode != "hidden";
     set_status_bar_visible(visible);
@@ -777,7 +793,8 @@ pub fn sync_menubar_from_config(cfg: &core_input::InputAutomationConfig) -> (boo
             net_tx_bytes_per_sec: 0,
         }
     };
-    let title = format_menubar_title(cfg, &stats);
+    let ka = core_display::get_keep_awake_status().active;
+    let title = format_menubar_title_with_keep_awake(cfg, &stats, ka);
     update_status_bar_title(&title);
     (true, title)
 }

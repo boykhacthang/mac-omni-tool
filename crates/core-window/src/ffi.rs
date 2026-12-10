@@ -41,6 +41,7 @@ pub struct CGRect {
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     pub static kCFBooleanTrue: *const c_void;
+    pub static kCFBooleanFalse: *const c_void;
     pub fn CFDictionaryCreate(
         allocator: *const c_void,
         keys: *const *const c_void,
@@ -109,6 +110,9 @@ extern "C" {
     pub fn AXValueCreate(the_type: u32, value_ptr: *const c_void) -> AXValueRef;
     pub fn AXValueGetValue(value: AXValueRef, the_type: u32, value_ptr: *mut c_void) -> bool;
 }
+
+#[link(name = "AppKit", kind = "framework")]
+extern "C" {}
 
 #[link(name = "objc")]
 extern "C" {

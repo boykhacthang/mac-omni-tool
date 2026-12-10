@@ -73,6 +73,19 @@ extern "C" {
     ) -> *mut c_void;
     pub fn CGContextDrawImage(c: *mut c_void, rect: CGRect, image: *mut c_void);
     pub fn CGContextRelease(c: *mut c_void);
+    pub fn CGDataProviderCreateWithData(
+        info: *mut c_void,
+        data: *const c_void,
+        size: usize,
+        release_data: *const c_void,
+    ) -> *mut c_void;
+    pub fn CGDataProviderRelease(provider: *mut c_void);
+    pub fn CGImageCreateWithPNGDataProvider(
+        source: *mut c_void,
+        decode: *const f64,
+        should_interpolate: bool,
+        intent: i32,
+    ) -> *mut c_void;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]

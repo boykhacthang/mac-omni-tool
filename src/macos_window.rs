@@ -1418,6 +1418,8 @@ pub unsafe fn focus_and_elevate_macos_window(
 /// Directly snap a `tao::window::Window` using Cocoa `[NSWindow setFrame:display:animate:]`
 /// so snapping works reliably even when our own app window is frontmost (or before Accessibility is granted).
 pub unsafe fn snap_nswindow_directly(window: &Window, layout: &str) {
+    static LAST_OWN_WINDOW_FRAME: std::sync::OnceLock<std::sync::Mutex<Option<CocoaRect>>> =
+        std::sync::OnceLock::new();
     let pool = objc_autoreleasePoolPush();
     let ns_win = get_ns_window(window);
     if !ns_win.is_null() {
@@ -1435,8 +1437,52 @@ pub unsafe fn snap_nswindow_directly(window: &Window, layout: &str) {
         let msg_count: MsgCount = std::mem::transmute(objc_msgSend as *const c_void);
         let msg_at_idx: MsgAtIndex = std::mem::transmute(objc_msgSend as *const c_void);
 
+        let frame_store = LAST_OWN_WINDOW_FRAME.get_or_init(|| std::sync::Mutex::new(None));
+        if layout == "restore" {
+            if let Some(prev) = frame_store.lock().unwrap().take() {
+                msg_set_frame(
+                    ns_win,
+                    sel_registerName(c"setFrame:display:animate:".as_ptr()),
+                    prev,
+                    true,
+                    true,
+                );
+            }
+            objc_autoreleasePoolPop(pool);
+            return;
+        }
+        let cur_frame = msg_rect(ns_win, sel_registerName(c"frame".as_ptr()));
+        if cur_frame.size.width > 100.0 && cur_frame.size.height > 100.0 {
+            *frame_store.lock().unwrap() = Some(cur_frame);
+        }
+
         let mut screen = msg0(ns_win, sel_registerName(c"screen".as_ptr()));
         let ns_screen_cls = objc_getClass(c"NSScreen".as_ptr());
+        if layout != "next_display" && layout != "restore" && !ns_screen_cls.is_null() {
+            let ns_ev_cls = objc_getClass(c"NSEvent".as_ptr());
+            let screens = msg0(ns_screen_cls, sel_registerName(c"screens".as_ptr()));
+            if !ns_ev_cls.is_null() && !screens.is_null() {
+                type MsgPt = unsafe extern "C" fn(*mut c_void, *mut c_void) -> CocoaPoint;
+                let msg_pt: MsgPt = std::mem::transmute(objc_msgSend as *const c_void);
+                let mouse_pt = msg_pt(ns_ev_cls, sel_registerName(c"mouseLocation".as_ptr()));
+                let count = msg_count(screens, sel_registerName(c"count".as_ptr()));
+                let sel_frame = sel_registerName(c"frame".as_ptr());
+                for idx in 0..count {
+                    let s = msg_at_idx(screens, sel_registerName(c"objectAtIndex:".as_ptr()), idx);
+                    if !s.is_null() {
+                        let fr = msg_rect(s, sel_frame);
+                        if mouse_pt.x >= fr.origin.x
+                            && mouse_pt.x < fr.origin.x + fr.size.width
+                            && mouse_pt.y >= fr.origin.y
+                            && mouse_pt.y < fr.origin.y + fr.size.height
+                        {
+                            screen = s;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         if screen.is_null() && !ns_screen_cls.is_null() {
             screen = msg0(ns_screen_cls, sel_registerName(c"mainScreen".as_ptr()));
         }
@@ -1638,6 +1684,571 @@ pub unsafe fn snap_nswindow_directly(window: &Window, layout: &str) {
         }
     }
     objc_autoreleasePoolPop(pool);
+}
+
+static EDGE_PREVIEW_WIN: std::sync::atomic::AtomicPtr<c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static EDGE_PREVIEW_HUD_VIEW: std::sync::atomic::AtomicPtr<c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static EDGE_PREVIEW_SCR_LAYER: std::sync::atomic::AtomicPtr<c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static EDGE_PREVIEW_ZONE_LAYER: std::sync::atomic::AtomicPtr<c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static EDGE_PREVIEW_LABEL: std::sync::atomic::AtomicPtr<c_void> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+fn edge_snap_layout_preview_label(layout: &str) -> &'static str {
+    let vi = crate::i18n::is_vi();
+    match layout {
+        "left_half" => if vi { "Nửa trái (1/2)" } else { "Left Half (1/2)" },
+        "right_half" => if vi { "Nửa phải (1/2)" } else { "Right Half (1/2)" },
+        "top_half" => if vi { "Nửa trên (1/2)" } else { "Top Half (1/2)" },
+        "bottom_half" => if vi { "Nửa dưới (1/2)" } else { "Bottom Half (1/2)" },
+        "top_left" => if vi { "Góc trên trái (1/4)" } else { "Top Left (1/4)" },
+        "top_right" => if vi { "Góc trên phải (1/4)" } else { "Top Right (1/4)" },
+        "bottom_left" => if vi { "Góc dưới trái (1/4)" } else { "Bottom Left (1/4)" },
+        "bottom_right" => if vi { "Góc dưới phải (1/4)" } else { "Bottom Right (1/4)" },
+        "maximize" => if vi { "Toàn màn hình" } else { "Maximize" },
+        _ => if vi { "Chia cửa sổ" } else { "Snap Window" },
+    }
+}
+
+/// Show or update a translucent native Cocoa ghost snap preview frame + wireframe split diagram on Screen.
+/// Uses 0 MB Metal/wgpu VRAM and never steals focus (`ignoresMouseEvents = YES`).
+pub unsafe fn show_edge_snap_preview_window(x: f64, y: f64, w: f64, h: f64, layout: &str) {
+    #[link(name = "QuartzCore", kind = "framework")]
+    extern "C" {
+        fn CGColorSpaceCreateDeviceRGB() -> *mut c_void;
+        fn CGColorSpaceRelease(space: *mut c_void);
+        fn CGColorCreate(space: *const c_void, components: *const f64) -> *mut c_void;
+        fn CGColorRelease(color: *mut c_void);
+    }
+
+    let pool = objc_autoreleasePoolPush();
+    let pad = 6.0;
+    let pw = (w - pad * 2.0).max(80.0);
+    let ph = (h - pad * 2.0).max(60.0);
+    let primary_h = core_window::primary_display_height();
+    let cocoa_rect = CocoaRect {
+        origin: CocoaPoint {
+            x: x + pad,
+            y: primary_h - ((y + pad) + ph),
+        },
+        size: CocoaSize {
+            width: pw,
+            height: ph,
+        },
+    };
+
+    type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type Msg1Ptr = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+    type Msg1Bool = unsafe extern "C" fn(*mut c_void, *mut c_void, bool);
+    type Msg1Isize = unsafe extern "C" fn(*mut c_void, *mut c_void, isize);
+    type Msg1Usize = unsafe extern "C" fn(*mut c_void, *mut c_void, usize);
+    type Msg1F64 = unsafe extern "C" fn(*mut c_void, *mut c_void, f64);
+    type MsgInitWin = unsafe extern "C" fn(
+        *mut c_void,
+        *mut c_void,
+        CocoaRect,
+        usize,
+        usize,
+        bool,
+    ) -> *mut c_void;
+    type MsgInitRect = unsafe extern "C" fn(*mut c_void, *mut c_void, CocoaRect) -> *mut c_void;
+    type MsgSetFrame = unsafe extern "C" fn(*mut c_void, *mut c_void, CocoaRect, bool, bool);
+    type MsgSetRect = unsafe extern "C" fn(*mut c_void, *mut c_void, CocoaRect);
+    type MsgFont = unsafe extern "C" fn(*mut c_void, *mut c_void, f64) -> *mut c_void;
+    type MsgStr = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void;
+
+    let msg0: Msg0 = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg1_ptr: Msg1Ptr = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg1_bool: Msg1Bool = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg1_isize: Msg1Isize = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg1_usize: Msg1Usize = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg1_f64: Msg1F64 = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg_init_win: MsgInitWin = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg_init_rect: MsgInitRect = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg_set_frame: MsgSetFrame = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg_set_rect: MsgSetRect = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg_font: MsgFont = std::mem::transmute(objc_msgSend as *const c_void);
+    let msg_str: MsgStr = std::mem::transmute(objc_msgSend as *const c_void);
+
+    let ca_tx_cls = objc_getClass(c"CATransaction".as_ptr());
+    if !ca_tx_cls.is_null() {
+        msg0(ca_tx_cls, sel_registerName(c"begin".as_ptr()));
+        msg1_bool(
+            ca_tx_cls,
+            sel_registerName(c"setDisableActions:".as_ptr()),
+            true,
+        );
+    }
+
+    let color_space = CGColorSpaceCreateDeviceRGB();
+    let mut win = EDGE_PREVIEW_WIN.load(std::sync::atomic::Ordering::Relaxed);
+    if win.is_null() {
+        let ns_win_cls = objc_getClass(c"NSWindow".as_ptr());
+        let ns_color_cls = objc_getClass(c"NSColor".as_ptr());
+        let ns_view_cls = objc_getClass(c"NSView".as_ptr());
+        let ca_layer_cls = objc_getClass(c"CALayer".as_ptr());
+        let ns_tf_cls = objc_getClass(c"NSTextField".as_ptr());
+        let ns_font_cls = objc_getClass(c"NSFont".as_ptr());
+
+        if !ns_win_cls.is_null() && !ns_view_cls.is_null() && !ca_layer_cls.is_null() {
+            let alloc_win = msg0(ns_win_cls, sel_registerName(c"alloc".as_ptr()));
+            win = msg_init_win(
+                alloc_win,
+                sel_registerName(c"initWithContentRect:styleMask:backing:defer:".as_ptr()),
+                cocoa_rect,
+                0, // NSWindowStyleMaskBorderless
+                2, // NSBackingStoreBuffered
+                false,
+            );
+            if !win.is_null() {
+                msg1_bool(
+                    win,
+                    sel_registerName(c"setReleasedWhenClosed:".as_ptr()),
+                    false,
+                );
+                msg1_bool(win, sel_registerName(c"setOpaque:".as_ptr()), false);
+                msg1_bool(win, sel_registerName(c"setHasShadow:".as_ptr()), false);
+                msg1_bool(
+                    win,
+                    sel_registerName(c"setIgnoresMouseEvents:".as_ptr()),
+                    true,
+                );
+                msg1_isize(win, sel_registerName(c"setLevel:".as_ptr()), 25);
+                msg1_usize(
+                    win,
+                    sel_registerName(c"setCollectionBehavior:".as_ptr()),
+                    (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8),
+                );
+                if !ns_color_cls.is_null() {
+                    let clear_c = msg0(ns_color_cls, sel_registerName(c"clearColor".as_ptr()));
+                    if !clear_c.is_null() {
+                        msg1_ptr(
+                            win,
+                            sel_registerName(c"setBackgroundColor:".as_ptr()),
+                            clear_c,
+                        );
+                    }
+                }
+
+                let cv = msg0(win, sel_registerName(c"contentView".as_ptr()));
+                if !cv.is_null() {
+                    msg1_bool(cv, sel_registerName(c"setWantsLayer:".as_ptr()), true);
+                    let root_layer = msg0(cv, sel_registerName(c"layer".as_ptr()));
+                    if !root_layer.is_null() && !color_space.is_null() {
+                        msg1_f64(
+                            root_layer,
+                            sel_registerName(c"setCornerRadius:".as_ptr()),
+                            14.0,
+                        );
+                        msg1_f64(
+                            root_layer,
+                            sel_registerName(c"setBorderWidth:".as_ptr()),
+                            2.5,
+                        );
+                        let bg_comp: [f64; 4] = [0.231, 0.510, 0.965, 0.20];
+                        let bd_comp: [f64; 4] = [0.376, 0.647, 0.980, 0.92];
+                        let bg_cg = CGColorCreate(color_space, bg_comp.as_ptr());
+                        let bd_cg = CGColorCreate(color_space, bd_comp.as_ptr());
+                        if !bg_cg.is_null() {
+                            msg1_ptr(
+                                root_layer,
+                                sel_registerName(c"setBackgroundColor:".as_ptr()),
+                                bg_cg,
+                            );
+                            CGColorRelease(bg_cg);
+                        }
+                        if !bd_cg.is_null() {
+                            msg1_ptr(
+                                root_layer,
+                                sel_registerName(c"setBorderColor:".as_ptr()),
+                                bd_cg,
+                            );
+                            CGColorRelease(bd_cg);
+                        }
+                    }
+
+                    // Centered dark HUD card with mini screen wireframe + zone highlight + caption
+                    let hud_rect = CocoaRect {
+                        origin: CocoaPoint { x: 0.0, y: 0.0 },
+                        size: CocoaSize {
+                            width: 244.0,
+                            height: 106.0,
+                        },
+                    };
+                    let hud_alloc = msg0(ns_view_cls, sel_registerName(c"alloc".as_ptr()));
+                    let hud_view =
+                        msg_init_rect(hud_alloc, sel_registerName(c"initWithFrame:".as_ptr()), hud_rect);
+                    if !hud_view.is_null() {
+                        msg1_bool(
+                            hud_view,
+                            sel_registerName(c"setWantsLayer:".as_ptr()),
+                            true,
+                        );
+                        let hud_layer = msg0(hud_view, sel_registerName(c"layer".as_ptr()));
+                        if !hud_layer.is_null() && !color_space.is_null() {
+                            msg1_f64(
+                                hud_layer,
+                                sel_registerName(c"setCornerRadius:".as_ptr()),
+                                14.0,
+                            );
+                            msg1_f64(
+                                hud_layer,
+                                sel_registerName(c"setBorderWidth:".as_ptr()),
+                                1.2,
+                            );
+                            let h_bg: [f64; 4] = [0.059, 0.090, 0.165, 0.90];
+                            let h_bd: [f64; 4] = [0.376, 0.647, 0.980, 0.72];
+                            let h_bg_cg = CGColorCreate(color_space, h_bg.as_ptr());
+                            let h_bd_cg = CGColorCreate(color_space, h_bd.as_ptr());
+                            if !h_bg_cg.is_null() {
+                                msg1_ptr(
+                                    hud_layer,
+                                    sel_registerName(c"setBackgroundColor:".as_ptr()),
+                                    h_bg_cg,
+                                );
+                                CGColorRelease(h_bg_cg);
+                            }
+                            if !h_bd_cg.is_null() {
+                                msg1_ptr(
+                                    hud_layer,
+                                    sel_registerName(c"setBorderColor:".as_ptr()),
+                                    h_bd_cg,
+                                );
+                                CGColorRelease(h_bd_cg);
+                            }
+
+                            // Mini screen wireframe (representing full monitor)
+                            let scr_layer =
+                                msg0(ca_layer_cls, sel_registerName(c"layer".as_ptr()));
+                            if !scr_layer.is_null() {
+                                msg1_f64(
+                                    scr_layer,
+                                    sel_registerName(c"setCornerRadius:".as_ptr()),
+                                    6.0,
+                                );
+                                msg1_f64(
+                                    scr_layer,
+                                    sel_registerName(c"setBorderWidth:".as_ptr()),
+                                    1.2,
+                                );
+                                let s_bg: [f64; 4] = [0.118, 0.161, 0.231, 0.95];
+                                let s_bd: [f64; 4] = [0.580, 0.639, 0.722, 0.55];
+                                let s_bg_cg = CGColorCreate(color_space, s_bg.as_ptr());
+                                let s_bd_cg = CGColorCreate(color_space, s_bd.as_ptr());
+                                if !s_bg_cg.is_null() {
+                                    msg1_ptr(
+                                        scr_layer,
+                                        sel_registerName(c"setBackgroundColor:".as_ptr()),
+                                        s_bg_cg,
+                                    );
+                                    CGColorRelease(s_bg_cg);
+                                }
+                                if !s_bd_cg.is_null() {
+                                    msg1_ptr(
+                                        scr_layer,
+                                        sel_registerName(c"setBorderColor:".as_ptr()),
+                                        s_bd_cg,
+                                    );
+                                    CGColorRelease(s_bd_cg);
+                                }
+
+                                let zone_layer =
+                                    msg0(ca_layer_cls, sel_registerName(c"layer".as_ptr()));
+                                if !zone_layer.is_null() {
+                                    msg1_f64(
+                                        zone_layer,
+                                        sel_registerName(c"setCornerRadius:".as_ptr()),
+                                        4.0,
+                                    );
+                                    let z_bg: [f64; 4] = [0.231, 0.510, 0.965, 0.92];
+                                    let z_bg_cg = CGColorCreate(color_space, z_bg.as_ptr());
+                                    if !z_bg_cg.is_null() {
+                                        msg1_ptr(
+                                            zone_layer,
+                                            sel_registerName(c"setBackgroundColor:".as_ptr()),
+                                            z_bg_cg,
+                                        );
+                                        CGColorRelease(z_bg_cg);
+                                    }
+                                    msg1_ptr(
+                                        scr_layer,
+                                        sel_registerName(c"addSublayer:".as_ptr()),
+                                        zone_layer,
+                                    );
+                                    EDGE_PREVIEW_ZONE_LAYER
+                                        .store(zone_layer, std::sync::atomic::Ordering::Relaxed);
+                                }
+
+                                msg1_ptr(
+                                    hud_layer,
+                                    sel_registerName(c"addSublayer:".as_ptr()),
+                                    scr_layer,
+                                );
+                                EDGE_PREVIEW_SCR_LAYER
+                                    .store(scr_layer, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+
+                        if !ns_tf_cls.is_null() {
+                            let tf_alloc = msg0(ns_tf_cls, sel_registerName(c"alloc".as_ptr()));
+                            let tf = msg_init_rect(
+                                tf_alloc,
+                                sel_registerName(c"initWithFrame:".as_ptr()),
+                                CocoaRect {
+                                    origin: CocoaPoint { x: 8.0, y: 11.0 },
+                                    size: CocoaSize {
+                                        width: 228.0,
+                                        height: 22.0,
+                                    },
+                                },
+                            );
+                            if !tf.is_null() {
+                                msg1_bool(tf, sel_registerName(c"setBezeled:".as_ptr()), false);
+                                msg1_bool(
+                                    tf,
+                                    sel_registerName(c"setDrawsBackground:".as_ptr()),
+                                    false,
+                                );
+                                msg1_bool(tf, sel_registerName(c"setEditable:".as_ptr()), false);
+                                msg1_bool(tf, sel_registerName(c"setSelectable:".as_ptr()), false);
+                                msg1_usize(tf, sel_registerName(c"setAlignment:".as_ptr()), 1); // NSTextAlignmentCenter
+                                if !ns_color_cls.is_null() {
+                                    let white =
+                                        msg0(ns_color_cls, sel_registerName(c"whiteColor".as_ptr()));
+                                    if !white.is_null() {
+                                        msg1_ptr(
+                                            tf,
+                                            sel_registerName(c"setTextColor:".as_ptr()),
+                                            white,
+                                        );
+                                    }
+                                }
+                                if !ns_font_cls.is_null() {
+                                    let font = msg_font(
+                                        ns_font_cls,
+                                        sel_registerName(c"boldSystemFontOfSize:".as_ptr()),
+                                        13.5,
+                                    );
+                                    if !font.is_null() {
+                                        msg1_ptr(
+                                            tf,
+                                            sel_registerName(c"setFont:".as_ptr()),
+                                            font,
+                                        );
+                                    }
+                                }
+                                msg1_ptr(hud_view, sel_registerName(c"addSubview:".as_ptr()), tf);
+                                EDGE_PREVIEW_LABEL.store(tf, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+
+                        msg1_ptr(cv, sel_registerName(c"addSubview:".as_ptr()), hud_view);
+                        EDGE_PREVIEW_HUD_VIEW
+                            .store(hud_view, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                EDGE_PREVIEW_WIN.store(win, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
+    if !color_space.is_null() {
+        CGColorSpaceRelease(color_space);
+    }
+
+    if !win.is_null() {
+        msg_set_frame(
+            win,
+            sel_registerName(c"setFrame:display:animate:".as_ptr()),
+            cocoa_rect,
+            true,
+            false,
+        );
+
+        let hud_view = EDGE_PREVIEW_HUD_VIEW.load(std::sync::atomic::Ordering::Relaxed);
+        let scr_layer = EDGE_PREVIEW_SCR_LAYER.load(std::sync::atomic::Ordering::Relaxed);
+        let zone_layer = EDGE_PREVIEW_ZONE_LAYER.load(std::sync::atomic::Ordering::Relaxed);
+        let label = EDGE_PREVIEW_LABEL.load(std::sync::atomic::Ordering::Relaxed);
+
+        if !hud_view.is_null() {
+            let hud_w = 244.0_f64.min((pw - 16.0).max(160.0));
+            let hud_h = 106.0_f64.min((ph - 16.0).max(84.0));
+            let hud_x = ((pw - hud_w) * 0.5).max(8.0);
+            let hud_y = ((ph - hud_h) * 0.5).max(8.0);
+            msg_set_rect(
+                hud_view,
+                sel_registerName(c"setFrame:".as_ptr()),
+                CocoaRect {
+                    origin: CocoaPoint { x: hud_x, y: hud_y },
+                    size: CocoaSize {
+                        width: hud_w,
+                        height: hud_h,
+                    },
+                },
+            );
+
+            let scr_w = 92.0;
+            let scr_h = 54.0;
+            if !scr_layer.is_null() {
+                msg_set_rect(
+                    scr_layer,
+                    sel_registerName(c"setFrame:".as_ptr()),
+                    CocoaRect {
+                        origin: CocoaPoint {
+                            x: (hud_w - scr_w) * 0.5,
+                            y: (hud_h - scr_h - 12.0).max(28.0),
+                        },
+                        size: CocoaSize {
+                            width: scr_w,
+                            height: scr_h,
+                        },
+                    },
+                );
+            }
+            if !zone_layer.is_null() {
+                let zp = 3.0;
+                let zw = scr_w - zp * 2.0;
+                let zh = scr_h - zp * 2.0;
+                let z_rect = match layout {
+                    "left_half" => CocoaRect {
+                        origin: CocoaPoint { x: zp, y: zp },
+                        size: CocoaSize {
+                            width: zw * 0.5 - 1.0,
+                            height: zh,
+                        },
+                    },
+                    "right_half" => CocoaRect {
+                        origin: CocoaPoint {
+                            x: zp + zw * 0.5 + 1.0,
+                            y: zp,
+                        },
+                        size: CocoaSize {
+                            width: zw * 0.5 - 1.0,
+                            height: zh,
+                        },
+                    },
+                    "top_half" => CocoaRect {
+                        origin: CocoaPoint {
+                            x: zp,
+                            y: zp + zh * 0.5 + 1.0,
+                        },
+                        size: CocoaSize {
+                            width: zw,
+                            height: zh * 0.5 - 1.0,
+                        },
+                    },
+                    "bottom_half" => CocoaRect {
+                        origin: CocoaPoint { x: zp, y: zp },
+                        size: CocoaSize {
+                            width: zw,
+                            height: zh * 0.5 - 1.0,
+                        },
+                    },
+                    "top_left" => CocoaRect {
+                        origin: CocoaPoint {
+                            x: zp,
+                            y: zp + zh * 0.5 + 1.0,
+                        },
+                        size: CocoaSize {
+                            width: zw * 0.5 - 1.0,
+                            height: zh * 0.5 - 1.0,
+                        },
+                    },
+                    "top_right" => CocoaRect {
+                        origin: CocoaPoint {
+                            x: zp + zw * 0.5 + 1.0,
+                            y: zp + zh * 0.5 + 1.0,
+                        },
+                        size: CocoaSize {
+                            width: zw * 0.5 - 1.0,
+                            height: zh * 0.5 - 1.0,
+                        },
+                    },
+                    "bottom_left" => CocoaRect {
+                        origin: CocoaPoint { x: zp, y: zp },
+                        size: CocoaSize {
+                            width: zw * 0.5 - 1.0,
+                            height: zh * 0.5 - 1.0,
+                        },
+                    },
+                    "bottom_right" => CocoaRect {
+                        origin: CocoaPoint {
+                            x: zp + zw * 0.5 + 1.0,
+                            y: zp,
+                        },
+                        size: CocoaSize {
+                            width: zw * 0.5 - 1.0,
+                            height: zh * 0.5 - 1.0,
+                        },
+                    },
+                    _ => CocoaRect {
+                        origin: CocoaPoint { x: zp, y: zp },
+                        size: CocoaSize {
+                            width: zw,
+                            height: zh,
+                        },
+                    },
+                };
+                msg_set_rect(zone_layer, sel_registerName(c"setFrame:".as_ptr()), z_rect);
+            }
+            if !label.is_null() {
+                msg_set_rect(
+                    label,
+                    sel_registerName(c"setFrame:".as_ptr()),
+                    CocoaRect {
+                        origin: CocoaPoint { x: 8.0, y: 10.0 },
+                        size: CocoaSize {
+                            width: hud_w - 16.0,
+                            height: 22.0,
+                        },
+                    },
+                );
+                let ns_str_cls = objc_getClass(c"NSString".as_ptr());
+                if !ns_str_cls.is_null() {
+                    if let Ok(c_txt) = std::ffi::CString::new(edge_snap_layout_preview_label(layout)) {
+                        let ns_txt = msg_str(
+                            ns_str_cls,
+                            sel_registerName(c"stringWithUTF8String:".as_ptr()),
+                            c_txt.as_ptr(),
+                        );
+                        if !ns_txt.is_null() {
+                            msg1_ptr(
+                                label,
+                                sel_registerName(c"setStringValue:".as_ptr()),
+                                ns_txt,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        msg1_ptr(
+            win,
+            sel_registerName(c"orderFrontRegardless".as_ptr()),
+            std::ptr::null_mut(),
+        );
+    }
+
+    if !ca_tx_cls.is_null() {
+        msg0(ca_tx_cls, sel_registerName(c"commit".as_ptr()));
+    }
+    objc_autoreleasePoolPop(pool);
+}
+
+/// Immediately hide the Edge Snap ghost preview window if visible.
+pub unsafe fn hide_edge_snap_preview_window() {
+    let win = EDGE_PREVIEW_WIN.load(std::sync::atomic::Ordering::Relaxed);
+    if !win.is_null() {
+        let pool = objc_autoreleasePoolPush();
+        type Msg1Ptr = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
+        let msg1_ptr: Msg1Ptr = std::mem::transmute(objc_msgSend as *const c_void);
+        msg1_ptr(win, sel_registerName(c"orderOut:".as_ptr()), std::ptr::null_mut());
+        objc_autoreleasePoolPop(pool);
+    }
 }
 
 /// Position the main launcher window at **Center 75% width, 100% full usable vertical height**
@@ -2263,6 +2874,101 @@ mod tests {
                     "Bottom half (y >= 80) should remain untouched at ({col}, {row})"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn test_vision_ocr_recognizes_rendered_text_png() {
+        let w = 640usize;
+        let h = 140usize;
+        let mut rgba = vec![255u8; w * h * 4];
+        assert!(draw_text_rgba8(
+            &mut rgba,
+            w,
+            h,
+            24.0,
+            24.0,
+            "Hello Mac Omni Tool 2026",
+            36.0,
+            15,
+            23,
+            42,
+            255,
+        ));
+        let png = encode_rgba8_to_png(w, h, &rgba).expect("encode PNG for OCR");
+        let text = core_display::recognize_text_from_png(&png)
+            .expect("Vision OCR should recognize text from PNG");
+        assert!(
+            text.contains("Hello") && text.contains("Omni") && text.contains("2026"),
+            "Unexpected OCR text: {:?}",
+            text
+        );
+    }
+
+    #[test]
+    fn test_live_translate_en_and_ja_region_png() {
+        // 1. Multi-language Vision OCR bounding boxes + language detection (works on any thread)
+        let w = 720usize;
+        let h = 140usize;
+        let mut rgba = vec![255u8; w * h * 4];
+        assert!(draw_text_rgba8(
+            &mut rgba,
+            w,
+            h,
+            24.0,
+            28.0,
+            "Snap windows to top or bottom half",
+            32.0,
+            15,
+            23,
+            42,
+            255,
+        ));
+        let png = encode_rgba8_to_png(w, h, &rgba).expect("encode EN PNG");
+        let en_blocks = core_display::recognize_text_blocks_from_png(&png)
+            .expect("Vision OCR EN blocks should succeed");
+        assert!(!en_blocks.is_empty());
+        assert!(en_blocks[0].w > 0.0 && en_blocks[0].h > 0.0);
+        assert_eq!(core_display::detect_text_language(&en_blocks[0].text), "en");
+
+        let mut rgba_ja = vec![255u8; w * h * 4];
+        assert!(draw_text_rgba8(
+            &mut rgba_ja,
+            w,
+            h,
+            24.0,
+            28.0,
+            "画面の領域を選択して翻訳します",
+            32.0,
+            15,
+            23,
+            42,
+            255,
+        ));
+        let png_ja = encode_rgba8_to_png(w, h, &rgba_ja).expect("encode JA PNG");
+        let ja_blocks = core_display::recognize_text_blocks_from_png(&png_ja)
+            .expect("Vision OCR JA blocks should succeed");
+        assert!(!ja_blocks.is_empty());
+        assert_eq!(core_display::detect_text_language(&ja_blocks[0].text), "ja");
+
+        // 2. Apple Translation.framework requires an active RunLoop on main thread (always true in GUI; true in cargo test with --test-threads=1)
+        let on_main = unsafe { libc::pthread_main_np() != 0 };
+        if on_main {
+            let cap = core_display::get_translation_capability("vi");
+            assert_eq!(cap.kind, core_display::TranslationCapabilityKind::ReadyOffline);
+
+            let en_res = core_display::translate_region_png(&png, "vi")
+                .expect("translate_region_png EN->VI should succeed");
+            assert_eq!(en_res.source_lang, "en");
+            assert_eq!(en_res.target_lang, "vi");
+            assert!(!en_res.blocks.is_empty());
+            assert!(!en_res.full_translated.trim().is_empty());
+
+            let ja_res = core_display::translate_region_png(&png_ja, "en")
+                .expect("translate_region_png JA->EN should succeed");
+            assert_eq!(ja_res.source_lang, "ja");
+            assert_eq!(ja_res.target_lang, "en");
+            assert!(!ja_res.full_translated.trim().is_empty());
         }
     }
 }

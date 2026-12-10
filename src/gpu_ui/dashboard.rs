@@ -150,6 +150,9 @@ pub struct DashboardState {
     pub clip_page_size: usize,
     pub clip_result: core_clipboard::ClipboardPageResult,
     pub clip_stats: core_clipboard::ClipboardStats,
+    pub clip_settings: core_clipboard::ClipboardSettings,
+    pub clip_show_privacy: bool,
+    pub clip_new_exclude_bundle: String,
     pub clip_textures: HashMap<i64, TextureHandle>,
     pub last_clip_refresh: Instant,
 
@@ -205,6 +208,11 @@ pub struct DashboardState {
     pub confirm_install_update: bool,
     pub dismissed_update_banner: bool,
     pub notified_update_toast: bool,
+    pub config_io_status: Arc<Mutex<Option<Result<String, String>>>>,
+    pub perm_reset_status: Arc<Mutex<Option<Result<String, String>>>>,
+    pub perm_reset_busy: Arc<Mutex<bool>>,
+    pub translation_capability_cache: Arc<Mutex<Option<core_display::TranslationCapabilityStatus>>>,
+    pub translation_capability_busy: Arc<Mutex<bool>>,
 }
 
 impl DashboardState {
@@ -246,6 +254,9 @@ impl DashboardState {
                 total_pages: 1,
             },
             clip_stats: core_clipboard::get_clipboard_stats(),
+            clip_settings: core_clipboard::get_clipboard_settings(),
+            clip_show_privacy: false,
+            clip_new_exclude_bundle: String::new(),
             clip_textures: HashMap::new(),
             last_clip_refresh: now_past,
             tiling_category: "all".to_string(),
@@ -293,6 +304,11 @@ impl DashboardState {
             confirm_install_update: false,
             dismissed_update_banner: false,
             notified_update_toast: false,
+            config_io_status: Arc::new(Mutex::new(None)),
+            perm_reset_status: Arc::new(Mutex::new(None)),
+            perm_reset_busy: Arc::new(Mutex::new(false)),
+            translation_capability_cache: Arc::new(Mutex::new(None)),
+            translation_capability_busy: Arc::new(Mutex::new(false)),
         };
 
         if this.input_cfg.auto_check_updates {
@@ -304,6 +320,61 @@ impl DashboardState {
 
     pub fn show_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((sanitize_ui_text(&msg.into()), Instant::now()));
+    }
+
+    pub fn invalidate_translation_capability_cache(&self) {
+        *self.translation_capability_cache.lock().unwrap() = None;
+    }
+
+    pub fn get_or_refresh_translation_capability(
+        &self,
+        ctx: &egui::Context,
+    ) -> Option<core_display::TranslationCapabilityStatus> {
+        let target = if self.input_cfg.live_translate_target_lang.trim().is_empty() {
+            "vi".to_string()
+        } else {
+            self.input_cfg.live_translate_target_lang.clone()
+        };
+        if let Some(cached) = self.translation_capability_cache.lock().unwrap().as_ref() {
+            if cached.target_lang == target {
+                return Some(cached.clone());
+            }
+        }
+        let mut busy = self.translation_capability_busy.lock().unwrap();
+        if !*busy {
+            *busy = true;
+            let cache_arc = self.translation_capability_cache.clone();
+            let busy_arc = self.translation_capability_busy.clone();
+            let ctx_bg = ctx.clone();
+            std::thread::spawn(move || {
+                let fresh = core_display::get_translation_capability(&target);
+                *cache_arc.lock().unwrap() = Some(fresh);
+                *busy_arc.lock().unwrap() = false;
+                ctx_bg.request_repaint();
+            });
+        }
+        None
+    }
+
+    pub fn trigger_reset_permissions_async(&mut self, ctx: &egui::Context) {
+        if *self.perm_reset_busy.lock().unwrap() {
+            return;
+        }
+        *self.perm_reset_busy.lock().unwrap() = true;
+        self.show_toast(tr(
+            "Resetting Accessibility & Screen Recording permissions...",
+            "Đang reset quyền Accessibility & Ghi màn hình...",
+        ));
+        let status_slot = self.perm_reset_status.clone();
+        let busy_flag = self.perm_reset_busy.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let res = core_window::reset_and_request_permissions();
+            core_input::notify_permissions_changed();
+            *status_slot.lock().unwrap() = Some(res);
+            *busy_flag.lock().unwrap() = false;
+            ctx.request_repaint();
+        });
     }
 
     /// Persist a skipped update version so notifications/banner stay quiet until a newer version releases.
@@ -391,6 +462,7 @@ impl DashboardState {
                     self.clip_page_size,
                 );
                 self.clip_stats = core_clipboard::get_clipboard_stats();
+                self.clip_settings = core_clipboard::get_clipboard_settings();
                 self.last_clip_refresh = Instant::now();
             }
             DashboardTab::Tiling => {
@@ -455,6 +527,35 @@ impl DashboardState {
         // Capture interactive shortcut recording if active
         if self.recording_shortcut.is_some() {
             self.handle_shortcut_recording(ctx, proxy);
+        }
+
+        // Poll async Config Export / Import dialog completion
+        let cfg_io_done = self.config_io_status.lock().unwrap().take();
+        if let Some(res) = cfg_io_done {
+            match res {
+                Ok(msg) => {
+                    self.input_cfg = core_input::get_input_config();
+                    self.window_shortcuts = core_window::get_window_shortcuts();
+                    self.dup_excludes = core_cleaner::get_duplicate_exclude_list();
+                    self.clip_settings = core_clipboard::get_clipboard_settings();
+                    let _ = proxy.send_event(AppUserEvent::SyncMenuBarConfig);
+                    self.show_toast(msg);
+                }
+                Err(err) => {
+                    self.show_toast(err);
+                }
+            }
+        }
+
+        // Poll async TCC permission reset completion
+        let perm_reset_done = self.perm_reset_status.lock().unwrap().take();
+        if let Some(res) = perm_reset_done {
+            self.permissions = core_window::get_permissions_status();
+            core_input::notify_permissions_changed();
+            match res {
+                Ok(msg) => self.show_toast(format!("✓ {}", msg)),
+                Err(err) => self.show_toast(format!("⚠ {}", err)),
+            }
         }
 
         let p = palette();
@@ -926,6 +1027,7 @@ impl DashboardState {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if secondary_button(ui, tr("Refresh", "Làm mới")).clicked() {
+                    core_display::invalidate_ddc_cache();
                     self.display_state = core_display::get_display_system_state();
                     self.audio_state = core_display::get_audio_system_state();
                 }
@@ -1175,13 +1277,15 @@ impl DashboardState {
                             );
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let mode_label = match disp.brightness_mode.as_str() {
+                                "native" => "Native (Apple)",
+                                "ddc" => "DDC/CI",
+                                _ if disp.supports_hardware_brightness => "Native (Apple)",
+                                _ => "Gamma Dimming",
+                            };
                             badge_pill(
                                 ui,
-                                if disp.supports_hardware_brightness {
-                                    "DDC/CI & Native"
-                                } else {
-                                    "Gamma Dimming"
-                                },
+                                mode_label,
                                 p.success,
                                 p.success_soft,
                             );
@@ -2675,6 +2779,20 @@ impl DashboardState {
                     self.clip_textures.clear();
                     self.refresh_active_tab_now();
                 }
+                let priv_lbl = tr("🛡 Privacy & Retention", "🛡 Quyền riêng tư & Lưu giữ");
+                if (if self.clip_show_privacy {
+                    primary_button(ui, priv_lbl)
+                } else {
+                    secondary_button(ui, priv_lbl)
+                })
+                .clicked()
+                {
+                    self.clip_show_privacy = !self.clip_show_privacy;
+                    if self.clip_show_privacy {
+                        self.clip_settings = core_clipboard::get_clipboard_settings();
+                        self.running_apps = core_input::list_running_gui_apps();
+                    }
+                }
                 if primary_button(
                     ui,
                     &format!(
@@ -2770,76 +2888,293 @@ impl DashboardState {
 
         // 3. Search & Pagination Toolbar Card
         card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let resp = ui.add_sized(
-                    [320.0, 26.0],
-                    egui::TextEdit::singleline(&mut self.clip_query).hint_text(tr(
-                        "🔍 Search text, path, or source app...",
-                        "🔍 Tìm kiếm văn bản, đường dẫn, ứng dụng nguồn...",
-                    )),
-                );
-                if resp.changed() {
-                    self.clip_page = 1;
-                    self.refresh_active_tab_now();
-                }
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 28.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let resp = ui.add_sized(
+                        [320.0, 27.0],
+                        egui::TextEdit::singleline(&mut self.clip_query)
+                            .vertical_align(egui::Align::Center)
+                            .hint_text(tr(
+                                "🔍 Search text, path, or source app...",
+                                "🔍 Tìm kiếm văn bản, đường dẫn, ứng dụng nguồn...",
+                            )),
+                    );
+                    if resp.changed() {
+                        self.clip_page = 1;
+                        self.refresh_active_tab_now();
+                    }
 
-                ComboBox::from_id_salt("clip_page_size_combo")
-                    .width(95.0)
-                    .selected_text(format!("{} / {}", self.clip_page_size, tr("page", "trang")))
-                    .show_ui(ui, |ui| {
-                        for sz in [15usize, 25, 50] {
-                            if ui
-                                .selectable_value(
-                                    &mut self.clip_page_size,
-                                    sz,
-                                    format!("{} / {}", sz, tr("page", "trang")),
-                                )
-                                .changed()
-                            {
-                                self.clip_page = 1;
-                                self.refresh_active_tab_now();
-                            }
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(98.0, 27.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().interact_size.y = 27.0;
+                            ui.spacing_mut().button_padding = egui::vec2(8.0, 5.5);
+                            ComboBox::from_id_salt("clip_page_size_combo")
+                                .width(98.0)
+                                .selected_text(format!(
+                                    "{} / {}",
+                                    self.clip_page_size,
+                                    tr("page", "trang")
+                                ))
+                                .show_ui(ui, |ui| {
+                                    for sz in [15usize, 25, 50] {
+                                        if ui
+                                            .selectable_value(
+                                                &mut self.clip_page_size,
+                                                sz,
+                                                format!("{} / {}", sz, tr("page", "trang")),
+                                            )
+                                            .changed()
+                                        {
+                                            self.clip_page = 1;
+                                            self.refresh_active_tab_now();
+                                        }
+                                    }
+                                });
+                        },
+                    );
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                self.clip_page < self.clip_result.total_pages,
+                                egui::Button::new(tr("Next ▶", "Sau ▶"))
+                                    .min_size(egui::vec2(0.0, 27.0)),
+                            )
+                            .clicked()
+                        {
+                            self.clip_page += 1;
+                            self.refresh_active_tab_now();
+                        }
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {} / {} ({} {})",
+                                tr("Page", "Trang"),
+                                self.clip_result.page,
+                                self.clip_result.total_pages,
+                                self.clip_result.total_matching,
+                                tr("items", "mục")
+                            ))
+                            .size(11.5)
+                            .color(p.text_secondary),
+                        );
+                        if ui
+                            .add_enabled(
+                                self.clip_page > 1,
+                                egui::Button::new(tr("◀ Prev", "◀ Trước"))
+                                    .min_size(egui::vec2(0.0, 27.0)),
+                            )
+                            .clicked()
+                        {
+                            self.clip_page = self.clip_page.saturating_sub(1).max(1);
+                            self.refresh_active_tab_now();
                         }
                     });
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(
-                            self.clip_page < self.clip_result.total_pages,
-                            egui::Button::new(tr("Next ▶", "Sau ▶")),
-                        )
-                        .clicked()
-                    {
-                        self.clip_page += 1;
-                        self.refresh_active_tab_now();
-                    }
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {} / {} ({} {})",
-                            tr("Page", "Trang"),
-                            self.clip_result.page,
-                            self.clip_result.total_pages,
-                            self.clip_result.total_matching,
-                            tr("items", "mục")
-                        ))
-                        .size(11.5)
-                        .color(p.text_secondary),
-                    );
-                    if ui
-                        .add_enabled(
-                            self.clip_page > 1,
-                            egui::Button::new(tr("◀ Prev", "◀ Trước")),
-                        )
-                        .clicked()
-                    {
-                        self.clip_page = self.clip_page.saturating_sub(1).max(1);
-                        self.refresh_active_tab_now();
-                    }
-                });
-            });
+                },
+            );
         });
 
         ui.add_space(6.0);
+
+        if self.clip_show_privacy {
+            sub_card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 28.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.label(
+                            RichText::new(tr(
+                                "🛡 Clipboard Privacy & Auto-Retention",
+                                "🛡 Quyền riêng tư & Tự động dọn dẹp Clipboard",
+                            ))
+                            .size(13.0)
+                            .strong()
+                            .color(p.text_primary),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let retention_label = |days: u32| -> &'static str {
+                                match days {
+                                    7 => tr("7 days", "7 ngày"),
+                                    30 => tr("30 days", "30 ngày"),
+                                    90 => tr("90 days", "90 ngày"),
+                                    _ => tr("Never (Keep 1,000)", "Không tự xóa (Giữ 1.000 mục)"),
+                                }
+                            };
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(210.0, 27.0),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().interact_size.y = 27.0;
+                                    ui.spacing_mut().button_padding = egui::vec2(8.0, 5.5);
+                                    ComboBox::from_id_salt("clip_retention_combo")
+                                        .width(210.0)
+                                        .selected_text(retention_label(
+                                            self.clip_settings.retention_days,
+                                        ))
+                                        .show_ui(ui, |ui| {
+                                            for days in [0u32, 7, 30, 90] {
+                                                let selected =
+                                                    self.clip_settings.retention_days == days;
+                                                if ui
+                                                    .selectable_label(
+                                                        selected,
+                                                        retention_label(days),
+                                                    )
+                                                    .clicked()
+                                                    && !selected
+                                                {
+                                                    self.clip_settings.retention_days = days;
+                                                    self.clip_settings =
+                                                        core_clipboard::update_clipboard_settings(
+                                                            self.clip_settings.clone(),
+                                                        );
+                                                    self.refresh_active_tab_now();
+                                                    self.show_toast(tr(
+                                                        "Updated clipboard retention policy.",
+                                                        "Đã cập nhật thời gian lưu giữ Clipboard.",
+                                                    ));
+                                                }
+                                            }
+                                        });
+                                },
+                            );
+                            ui.label(
+                                RichText::new(tr("Auto-delete unpinned:", "Tự xóa mục chưa ghim:"))
+                                    .size(11.5)
+                                    .color(p.text_secondary),
+                            );
+                        });
+                    },
+                );
+
+                thin_divider(ui);
+
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(tr(
+                            "Excluded Apps (never recorded):",
+                            "Ứng dụng loại trừ (không lưu Clipboard):",
+                        ))
+                        .size(12.0)
+                        .strong()
+                        .color(p.text_secondary),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if secondary_button(ui, tr("↺ Reset Defaults", "↺ Khôi phục mặc định"))
+                            .clicked()
+                        {
+                            self.clip_settings = core_clipboard::reset_clipboard_excluded_apps();
+                            self.show_toast(tr(
+                                "Restored default excluded password managers.",
+                                "Đã khôi phục danh sách app bảo mật mặc định.",
+                            ));
+                        }
+                    });
+                });
+
+                ui.horizontal_wrapped(|ui| {
+                    let mut remove_bundle: Option<String> = None;
+                    for b in &self.clip_settings.excluded_apps {
+                        let btn_lbl = format!("{}  ×", b);
+                        if secondary_button(ui, &btn_lbl)
+                            .on_hover_text(tr("Click to remove", "Nhấn để bỏ loại trừ"))
+                            .clicked()
+                        {
+                            remove_bundle = Some(b.clone());
+                        }
+                    }
+                    if let Some(rem) = remove_bundle {
+                        self.clip_settings
+                            .excluded_apps
+                            .retain(|x| !x.eq_ignore_ascii_case(&rem));
+                        self.clip_settings =
+                            core_clipboard::update_clipboard_settings(self.clip_settings.clone());
+                    }
+                });
+
+                ui.add_space(4.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(ui.available_width(), 28.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        let resp = ui.add_sized(
+                            [240.0, 27.0],
+                            egui::TextEdit::singleline(&mut self.clip_new_exclude_bundle)
+                                .vertical_align(egui::Align::Center)
+                                .hint_text("com.example.App"),
+                        );
+                        let enter_add = resp.lost_focus()
+                            && ui.input(|i| i.key_pressed(Key::Enter))
+                            && !self.clip_new_exclude_bundle.trim().is_empty();
+                        if (secondary_button(ui, tr("+ Add Bundle ID", "+ Thêm Bundle ID"))
+                            .clicked()
+                            || enter_add)
+                            && !self.clip_new_exclude_bundle.trim().is_empty()
+                        {
+                            let new_b = self.clip_new_exclude_bundle.trim().to_string();
+                            if !self
+                                .clip_settings
+                                .excluded_apps
+                                .iter()
+                                .any(|x| x.eq_ignore_ascii_case(&new_b))
+                            {
+                                self.clip_settings.excluded_apps.push(new_b);
+                                self.clip_settings = core_clipboard::update_clipboard_settings(
+                                    self.clip_settings.clone(),
+                                );
+                            }
+                            self.clip_new_exclude_bundle.clear();
+                        }
+
+                        let mut add_running_bundle: Option<String> = None;
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(210.0, 27.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.spacing_mut().interact_size.y = 27.0;
+                                ui.spacing_mut().button_padding = egui::vec2(8.0, 5.5);
+                                ComboBox::from_id_salt("clip_add_running_app_combo")
+                                    .width(210.0)
+                                    .selected_text(tr(
+                                        "+ Add running app...",
+                                        "+ Thêm app đang chạy...",
+                                    ))
+                                    .show_ui(ui, |ui| {
+                                        if self.running_apps.is_empty() {
+                                            self.running_apps = core_input::list_running_gui_apps();
+                                        }
+                                        for app in &self.running_apps {
+                                            let label =
+                                                format!("{} ({})", app.app_name, app.bundle_id);
+                                            if ui.selectable_label(false, label).clicked() {
+                                                add_running_bundle = Some(app.bundle_id.clone());
+                                            }
+                                        }
+                                    });
+                            },
+                        );
+                        if let Some(bid) = add_running_bundle {
+                            if !self
+                                .clip_settings
+                                .excluded_apps
+                                .iter()
+                                .any(|x| x.eq_ignore_ascii_case(&bid))
+                            {
+                                self.clip_settings.excluded_apps.push(bid);
+                                self.clip_settings = core_clipboard::update_clipboard_settings(
+                                    self.clip_settings.clone(),
+                                );
+                            }
+                        }
+                    },
+                );
+            });
+            ui.add_space(6.0);
+        }
 
         let mut act_copy: Option<i64> = None;
         let mut act_pin: Option<i64> = None;
@@ -2984,6 +3319,22 @@ impl DashboardState {
                     ));
                 }
 
+                let mut edge_en = self.input_cfg.edge_snap_enabled;
+                if toggle_switch(ui, &mut edge_en).changed() {
+                    self.input_cfg.edge_snap_enabled = edge_en;
+                    self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
+                }
+                ui.label(
+                    RichText::new(tr("Edge Snap", "Kéo mép màn"))
+                        .size(11.5)
+                        .color(p.text_secondary),
+                )
+                .on_hover_text(tr(
+                    "Drag any window to Left/Right edge (1/2), Top center (Maximize), Top left/right bands (Top 1/2), Bottom edge (Bottom 1/2), or any Corner (1/4) with live preview.",
+                    "Kéo cửa sổ ra mép Trái/Phải (1/2), giữa mép Trên (Toàn màn hình), hai bên mép Trên (Nửa trên 1/2), mép Dưới (Nửa dưới 1/2), hoặc 4 Góc (1/4) kèm khung xem trước trực tiếp.",
+                ));
+                ui.add_space(6.0);
+
                 let mut snap_en = self.input_cfg.window_snapping_enabled;
                 if toggle_switch(ui, &mut snap_en).changed() {
                     self.input_cfg.window_snapping_enabled = snap_en;
@@ -3002,6 +3353,43 @@ impl DashboardState {
         });
 
         ui.add_space(6.0);
+
+        if !self.permissions.accessibility_granted {
+            sub_card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    badge_pill(
+                        ui,
+                        tr("⚠ Missing Accessibility", "⚠ Thiếu quyền Trợ năng"),
+                        p.warning,
+                        p.warning_soft,
+                    );
+                    ui.label(
+                        RichText::new(tr(
+                            "Grant Accessibility permission so Edge Snap and Window Tiling shortcuts work across all apps.",
+                            "Cần cấp quyền Accessibility (Trợ năng) để Kéo mép màn & phím tắt Chia cửa sổ hoạt động trên mọi app.",
+                        ))
+                        .size(12.0)
+                        .color(p.text_primary),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if secondary_button(ui, tr("🔄 Refresh", "🔄 Làm mới")).clicked() {
+                            self.permissions = core_window::get_permissions_status();
+                            core_input::notify_permissions_changed();
+                        }
+                        if secondary_button(ui, tr("↺ Reset TCC", "↺ Reset Quyền")).clicked() {
+                            self.trigger_reset_permissions_async(ui.ctx());
+                        }
+                        if primary_button(ui, tr("Grant Accessibility", "Cấp quyền ngay"))
+                            .clicked()
+                        {
+                            core_window::request_or_open_permission("accessibility");
+                        }
+                    });
+                });
+            });
+            ui.add_space(6.0);
+        }
 
         // Collect unique categories
         let mut categories: Vec<String> = Vec::new();

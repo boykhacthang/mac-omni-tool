@@ -2,6 +2,7 @@ use std::sync::{Mutex, OnceLock};
 
 pub const MAX_SCREENSHOT_SLOTS: usize = 4;
 
+#[allow(dead_code)]
 #[derive(Clone, Default)]
 pub struct ScreenshotSlotData {
     pub display_id: u32,
@@ -27,6 +28,7 @@ pub struct ActiveScreenshotSession {
     pub active_slot: Option<usize>,
     pub prev_frontmost_pid: i32,
     pub capturing: bool,
+    pub start_in_eyedropper: bool,
 }
 
 static SCREENSHOT_SESSION: OnceLock<Mutex<ActiveScreenshotSession>> = OnceLock::new();
@@ -43,6 +45,7 @@ pub fn screenshot_session() -> &'static Mutex<ActiveScreenshotSession> {
             active_slot: None,
             prev_frontmost_pid: 0,
             capturing: false,
+            start_in_eyedropper: false,
         })
     })
 }
@@ -63,6 +66,7 @@ pub enum AppUserEvent {
     CommitAltTabSelection,
     HideAltTabOverlay,
     TriggerScreenshotOverlay,
+    TriggerColorPicker,
     TriggerFullscreenScreenshot {
         display_id: u32,
         instant_copy: bool,
@@ -70,6 +74,11 @@ pub enum AppUserEvent {
     PresentScreenshotSession {
         seq: u64,
         fullscreen_picker_mode: bool,
+        start_in_eyedropper: bool,
+    },
+    NotifyUser {
+        title: String,
+        body: String,
     },
     RevealScreenshotSlot {
         slot: usize,
@@ -82,8 +91,17 @@ pub enum AppUserEvent {
         display_name: String,
     },
     SetActiveScreenshotSlot(usize),
+    RequestScreenshotRedraw,
     HideScreenshotOverlay,
     SnapOwnMainWindow(String),
+    ShowEdgeSnapPreview {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        layout: String,
+    },
+    HideEdgeSnapPreview,
     HideAllOverlays,
     ShowLauncher,
     ToggleLauncher,

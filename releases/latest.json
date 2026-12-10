@@ -1,9 +1,9 @@
 {
-  "version": "2.3.6",
-  "published_at": "2026-12-09",
-  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-macOS.zip",
-  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-Installer.dmg",
-  "sha256_zip": "6317611f2c5b4515b16b32faf5ee5bebe6808f5a5fceff3dad468c6ae34846c4",
-  "notes_en": "v2.3.6: Fixed Dashboard occasionally opening at 2x scale with pixelated text on Retina displays when reopened from the Menu Bar popup, aligned the Hardware header ComboBox controls with adjacent buttons, and fixed the auto-updater script to run detached, wait for old PID exit, and reliably relaunch the updated app.",
-  "notes_vi": "v2.3.6: S\u1eeda tri\u1ec7t \u0111\u1ec3 l\u1ed7i Dashboard ph\u00f3ng to 2x & v\u1ee1 ch\u1eef tr\u00ean m\u00e0n h\u00ecnh Retina khi m\u1edf t\u1eeb Menu Bar popup, c\u0103n th\u1eb3ng h\u00e0ng ComboBox (3s / Top) v\u1edbi n\u00fat T\u1ef1 \u0111\u1ed9ng & L\u00e0m m\u1edbi \u1edf tab Ph\u1ea7n c\u1ee9ng, v\u00e0 s\u1eeda c\u01a1 ch\u1ebf t\u1ef1 \u0111\u1ed9ng c\u1eadp nh\u1eadt ch\u1edd ti\u1ebfn tr\u00ecnh c\u0169 tho\u00e1t ho\u00e0n to\u00e0n r\u1ed3i t\u1ef1 m\u1edf l\u1ea1i app \u1ed5n \u0111\u1ecbnh."
+  "version": "2.4.0",
+  "published_at": "2026-12-10",
+  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-macOS.zip",
+  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-Installer.dmg",
+  "sha256_zip": "1b460a26333017092f92bfd5e2013c964a65326e91beb64526547988a9adea9c",
+  "notes_en": "v2.4.0: Added offline Live Region Translation (Apple Translation per-line streaming, per-session cache, click-to-toggle lines, 2-min idle TTL), fixed multi-monitor Edge Snap with top/bottom halves and native Cocoa Ghost Preview, multi-language Vision OCR, Color Picker, Apple Silicon DDC/CI, Keep Awake, Clipboard privacy/retention, JSON config export/import, fixed Reset Permissions & mandatory SHA-256 updater verification.",
+  "notes_vi": "v2.4.0: Th\u00eam D\u1ecbch v\u00f9ng tr\u1ef1c ti\u1ebfp offline (Apple Translation streaming t\u1eebng d\u00f2ng, cache theo phi\u00ean, click t\u1eebng d\u00f2ng \u1ea9n/hi\u1ec7n, t\u1ef1 gi\u1ea3i ph\u00f3ng RAM sau 2 ph\u00fat), s\u1eeda k\u00e9o m\u00e9p \u0111a m\u00e0n h\u00ecnh + th\u00eam n\u1eeda tr\u00ean/d\u01b0\u1edbi + Ghost Preview Cocoa, OCR \u0111a ng\u00f4n ng\u1eef, Ch\u1ea5m m\u00e0u, DDC/CI, Keep Awake, Clipboard ri\u00eang t\u01b0, Xu\u1ea5t/Nh\u1eadp c\u1ea5u h\u00ecnh, s\u1eeda Reset Quy\u1ec1n & b\u1eaft bu\u1ed9c x\u00e1c th\u1ef1c SHA-256 khi c\u1eadp nh\u1eadt."
 }

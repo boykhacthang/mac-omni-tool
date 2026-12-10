@@ -3,7 +3,8 @@
 use crate::brightness::list_displays;
 use crate::ffi::{
     CFRelease, CGBitmapContextCreate, CGColorSpaceCreateDeviceRGB, CGColorSpaceRelease,
-    CGContextDrawImage, CGContextRelease, CGDisplayCreateImage, CGEventCreate, CGEventGetLocation,
+    CGContextDrawImage, CGContextRelease, CGDataProviderCreateWithData, CGDataProviderRelease,
+    CGDisplayCreateImage, CGEventCreate, CGEventGetLocation, CGImageCreateWithPNGDataProvider,
     CGImageGetHeight, CGImageGetWidth, CGImageRelease, CGPoint, CGRect, CGSize,
 };
 use crate::models::DisplayInfo;
@@ -18,7 +19,74 @@ pub struct CapturedDisplayRgba {
     pub rgba: Vec<u8>,
 }
 
-/// Fast in-memory display capture directly to `RGBA8` via CoreGraphics `CGDisplayCreateImage` (~65ms, 10x faster than `/usr/sbin/screencapture`).
+/// Decode PNG bytes into `(pixel_w, pixel_h, RGBA8)` using CoreGraphics.
+pub fn decode_png_bytes_to_rgba8(png_bytes: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    if png_bytes.is_empty() {
+        return None;
+    }
+    unsafe {
+        let provider = CGDataProviderCreateWithData(
+            std::ptr::null_mut(),
+            png_bytes.as_ptr() as *const c_void,
+            png_bytes.len(),
+            std::ptr::null(),
+        );
+        if provider.is_null() {
+            return None;
+        }
+        let cg_img = CGImageCreateWithPNGDataProvider(provider, std::ptr::null(), true, 0);
+        CGDataProviderRelease(provider);
+        if cg_img.is_null() {
+            return None;
+        }
+        let w = CGImageGetWidth(cg_img);
+        let h = CGImageGetHeight(cg_img);
+        if w == 0 || h == 0 {
+            CGImageRelease(cg_img);
+            return None;
+        }
+        let mut rgba = vec![0u8; w * h * 4];
+        let cs = CGColorSpaceCreateDeviceRGB();
+        if cs.is_null() {
+            CGImageRelease(cg_img);
+            return None;
+        }
+        let bitmap_info: u32 = 1 | (4 << 12);
+        let ctx = CGBitmapContextCreate(
+            rgba.as_mut_ptr() as *mut c_void,
+            w,
+            h,
+            8,
+            w * 4,
+            cs,
+            bitmap_info,
+        );
+        let ok = if !ctx.is_null() {
+            let rect = CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize {
+                    width: w as f64,
+                    height: h as f64,
+                },
+            };
+            CGContextDrawImage(ctx, rect, cg_img);
+            CGContextRelease(ctx);
+            true
+        } else {
+            false
+        };
+        CGColorSpaceRelease(cs);
+        CGImageRelease(cg_img);
+        if ok {
+            Some((w, h, rgba))
+        } else {
+            None
+        }
+    }
+}
+
+/// Fast in-memory display capture directly to `RGBA8` via CoreGraphics `CGDisplayCreateImage` (~65ms),
+/// falling back to `screencapture` PNG decoding if `CGDisplayCreateImage` is unavailable.
 pub fn capture_display_rgba8(display: &DisplayInfo) -> Result<CapturedDisplayRgba, String> {
     unsafe {
         let cg_img = CGDisplayCreateImage(display.id);
@@ -63,6 +131,17 @@ pub fn capture_display_rgba8(display: &DisplayInfo) -> Result<CapturedDisplayRgb
                 }
             }
             CGImageRelease(cg_img);
+        }
+    }
+
+    if let Ok(png_bytes) = capture_display_png(display) {
+        if let Some((pixel_w, pixel_h, rgba)) = decode_png_bytes_to_rgba8(&png_bytes) {
+            return Ok(CapturedDisplayRgba {
+                display: display.clone(),
+                pixel_w,
+                pixel_h,
+                rgba,
+            });
         }
     }
 
@@ -162,6 +241,7 @@ pub fn find_display_containing_point(displays: &[DisplayInfo], mx: f64, my: f64)
             software_dimming: 1.0,
             warmth: 0.0,
             supports_hardware_brightness: true,
+            brightness_mode: "native".to_string(),
         })
 }
 

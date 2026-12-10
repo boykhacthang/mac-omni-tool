@@ -46,6 +46,11 @@ fn save_ui_prefs(prefs: &UiPrefs) {
     }
 }
 
+pub fn get_ui_prefs() -> UiPrefs {
+    let lock = PREFS_LOCK.get_or_init(|| Mutex::new(UiPrefs::default()));
+    lock.lock().unwrap().clone()
+}
+
 pub fn is_vi() -> bool {
     IS_VI.load(Ordering::Relaxed)
 }
@@ -130,6 +135,11 @@ pub fn translate_window_action(action: &str, fallback_label: &str) -> String {
         "next_display" => tr(
             "Move to Next Display",
             "Chuyển Sang Màn Hình Kế Tiếp",
+        )
+        .to_string(),
+        "restore" => tr(
+            "Restore Previous Size (Undo)",
+            "Khôi phục kích thước cũ (Undo)",
         )
         .to_string(),
         _ => fallback_label.to_string(),

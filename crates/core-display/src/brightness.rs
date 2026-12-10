@@ -154,6 +154,7 @@ pub fn list_displays() -> Vec<DisplayInfo> {
 
     let mut map = state_map().lock().unwrap();
     let mut result = Vec::with_capacity(count as usize);
+    let mut external_idx = 0usize;
 
     for (idx, &id) in ids[..count as usize].iter().enumerate() {
         let width = unsafe { CGDisplayPixelsWide(id) };
@@ -166,9 +167,21 @@ pub fn list_displays() -> Vec<DisplayInfo> {
 
         let state = *map.entry(id).or_default();
         let hw_brightness = get_hardware_brightness(id);
-        let supports_hw = hw_brightness.is_some();
+        let ddc_brightness = if hw_brightness.is_none() && !is_builtin {
+            let br = crate::ddc::get_ddc_brightness(id, vendor_id, model_id, external_idx);
+            external_idx += 1;
+            br
+        } else {
+            None
+        };
 
-        let brightness = hw_brightness.unwrap_or(state.software_dimming);
+        let (brightness, supports_hw, brightness_mode) = if let Some(hw) = hw_brightness {
+            (hw, true, "native".to_string())
+        } else if let Some(ddc) = ddc_brightness {
+            (ddc, true, "ddc".to_string())
+        } else {
+            (state.software_dimming, false, "gamma".to_string())
+        };
 
         let name = if is_builtin {
             "Màn hình MacBook (Built-in Retina)".to_string()
@@ -191,16 +204,18 @@ pub fn list_displays() -> Vec<DisplayInfo> {
             software_dimming: state.software_dimming,
             warmth: state.warmth,
             supports_hardware_brightness: supports_hw,
+            brightness_mode,
         });
     }
 
     result
 }
 
-/// Set brightness for a specific display (uses hardware brightness when supported, falls back to software gamma dimming).
+/// Set brightness for a specific display (uses Apple native hardware brightness, then DDC/CI, then software gamma dimming).
 pub fn set_display_brightness(display_id: u32, brightness: f32) -> Result<DisplayInfo, String> {
     let clamped = brightness.clamp(0.05, 1.0);
-    let hw_ok = set_hardware_brightness_raw(display_id, clamped);
+    let hw_ok = set_hardware_brightness_raw(display_id, clamped)
+        || crate::ddc::set_ddc_brightness(display_id, clamped);
 
     {
         let mut map = state_map().lock().unwrap();

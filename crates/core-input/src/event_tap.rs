@@ -11,7 +11,7 @@ use crate::config::{
 };
 use crate::ffi::*;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static TAP_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -36,6 +36,18 @@ static RIGHT_IS_HELD: AtomicBool = AtomicBool::new(false);
 static SUPPRESS_RIGHT_UP: AtomicBool = AtomicBool::new(false);
 static SUPPRESSED_OTHER_BTN_MASK: AtomicI64 = AtomicI64::new(0);
 static ACTIVE_TAP_PORT: AtomicI64 = AtomicI64::new(0);
+static ACTIVE_TAP_RUNLOOP: AtomicI64 = AtomicI64::new(0);
+static DRAG_SEQ: AtomicU64 = AtomicU64::new(0);
+static DRAG_ACTIVE_SEQ: AtomicU64 = AtomicU64::new(0);
+static DRAG_START_X: AtomicI64 = AtomicI64::new(0);
+static DRAG_START_Y: AtomicI64 = AtomicI64::new(0);
+static DRAG_STARTED_WHILE_EDGE_SNAP: AtomicBool = AtomicBool::new(false);
+static CACHED_AX_TRUSTED: AtomicBool = AtomicBool::new(false);
+
+fn debug_edge_snap_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("OMNI_DEBUG_EDGE_SNAP").is_some())
+}
 
 // Lock-free & non-blocking cached system state updated off the HID thread every 200ms
 // so `event_tap_callback` never calls Objective-C `NSWorkspace` or WindowServer IPC synchronously.
@@ -67,6 +79,9 @@ pub(crate) fn reset_all_tap_held_states() {
     RIGHT_IS_HELD.store(false, Ordering::Relaxed);
     SUPPRESS_RIGHT_UP.store(false, Ordering::Relaxed);
     SUPPRESSED_OTHER_BTN_MASK.store(0, Ordering::Relaxed);
+    DRAG_STARTED_WHILE_EDGE_SNAP.store(false, Ordering::Relaxed);
+    DRAG_ACTIVE_SEQ.store(0, Ordering::SeqCst);
+    notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview);
     crate::smooth_scroll::stop_smooth_scroll_momentum();
 }
 
@@ -95,6 +110,7 @@ fn start_background_state_cache() {
 
                 let overlay_active = OVERLAY_ESCAPE_ACTIVE.load(Ordering::SeqCst);
                 let cfg = crate::config::get_input_config();
+                CACHED_AX_TRUSTED.store(core_window::is_accessibility_trusted(), Ordering::Relaxed);
 
                 if !cfg.needs_event_tap() && !overlay_active {
                     was_overlay_active = false;
@@ -157,6 +173,29 @@ fn start_background_state_cache() {
                     }
                 }
 
+                // Verify CGEventTap stays enabled (self-heals after TCC toggle or WindowServer disable)
+                if tick_count % 4 == 2 {
+                    let trusted = CACHED_AX_TRUSTED.load(Ordering::Relaxed);
+                    let port = ACTIVE_TAP_PORT.load(Ordering::Relaxed) as CFMachPortRef;
+                    let should_active = trusted && (cfg.needs_event_tap() || overlay_active);
+                    if !port.is_null() && should_active {
+                        unsafe {
+                            if !CGEventTapIsEnabled(port) {
+                                CGEventTapEnable(port, true);
+                                if !CGEventTapIsEnabled(port) {
+                                    // Tap mach port invalidated (e.g. after TCC reset); force recreation.
+                                    let rl = ACTIVE_TAP_RUNLOOP.swap(0, Ordering::SeqCst) as CFRunLoopRef;
+                                    ACTIVE_TAP_PORT.store(0, Ordering::SeqCst);
+                                    TAP_ATTEMPTED_WHILE_TRUSTED.store(false, Ordering::SeqCst);
+                                    if !rl.is_null() {
+                                        CFRunLoopStop(rl);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 let sleep_ms = if overlay_active { 220 } else { 350 };
                 std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
             }
@@ -167,6 +206,7 @@ fn start_background_state_cache() {
 /// and whether any tap-dependent feature is active.
 pub fn sync_event_tap_enabled(enabled: bool) {
     let trusted = core_window::is_accessibility_trusted();
+    CACHED_AX_TRUSTED.store(trusted, Ordering::Relaxed);
     if !enabled || !trusted {
         reset_all_tap_held_states();
     }
@@ -175,7 +215,17 @@ pub fn sync_event_tap_enabled(enabled: bool) {
         let active = trusted && (enabled || OVERLAY_ESCAPE_ACTIVE.load(Ordering::SeqCst));
         unsafe {
             CGEventTapEnable(port, active);
+            if active && !CGEventTapIsEnabled(port) {
+                let rl = ACTIVE_TAP_RUNLOOP.swap(0, Ordering::SeqCst) as CFRunLoopRef;
+                ACTIVE_TAP_PORT.store(0, Ordering::SeqCst);
+                TAP_ATTEMPTED_WHILE_TRUSTED.store(false, Ordering::SeqCst);
+                if !rl.is_null() {
+                    CFRunLoopStop(rl);
+                }
+            }
         }
+    } else if trusted && enabled {
+        TAP_ATTEMPTED_WHILE_TRUSTED.store(false, Ordering::SeqCst);
     }
 }
 
@@ -194,8 +244,16 @@ unsafe extern "C" fn event_tap_callback(
     event: CGEventRef,
     _user_info: *mut c_void,
 ) -> CGEventRef {
-    let trusted = core_window::is_accessibility_trusted();
-    if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT {
+    let trusted = CACHED_AX_TRUSTED.load(Ordering::Relaxed);
+    if event_type == K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT
+        || event_type == K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT
+    {
+        if debug_edge_snap_enabled() {
+            eprintln!(
+                "[EDGE_SNAP][TAP] Re-enabling CGEventTap after disable event 0x{:x}",
+                event_type
+            );
+        }
         reset_all_tap_held_states();
         let port = ACTIVE_TAP_PORT.load(Ordering::Relaxed) as CFMachPortRef;
         if !port.is_null() {
@@ -254,6 +312,93 @@ unsafe extern "C" fn event_tap_callback(
 
     match event_type {
         K_CG_EVENT_LEFT_MOUSE_DOWN => {
+            if cfg.window_snapping_enabled
+                && cfg.edge_snap_enabled
+                && !OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
+            {
+                let loc = CGEventGetLocation(event);
+                let seq = DRAG_SEQ.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+                DRAG_START_X.store(loc.x.round() as i64, Ordering::Relaxed);
+                DRAG_START_Y.store(loc.y.round() as i64, Ordering::Relaxed);
+                DRAG_ACTIVE_SEQ.store(seq, Ordering::SeqCst);
+                DRAG_STARTED_WHILE_EDGE_SNAP.store(true, Ordering::Relaxed);
+                if debug_edge_snap_enabled() {
+                    eprintln!(
+                        "[EDGE_SNAP][TAP] LeftMouseDown seq={} at ({:.1}, {:.1}) trusted={} overlay={}",
+                        seq,
+                        loc.x,
+                        loc.y,
+                        trusted,
+                        OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
+                    );
+                }
+                let sx = loc.x;
+                let sy = loc.y;
+                std::thread::spawn(move || {
+                    core_window::record_edge_snap_drag_start_seq(seq, sx, sy);
+                    let mut last_preview: Option<(i32, i32, i32, i32, &'static str)> = None;
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(35));
+                        if DRAG_ACTIVE_SEQ.load(Ordering::SeqCst) != seq
+                            || !DRAG_STARTED_WHILE_EDGE_SNAP.load(Ordering::Relaxed)
+                            || OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
+                        {
+                            break;
+                        }
+                        let cur_pt = unsafe {
+                            let ev = CGEventCreate(std::ptr::null());
+                            if ev.is_null() {
+                                continue;
+                            }
+                            let pt = CGEventGetLocation(ev);
+                            CFRelease(ev);
+                            pt
+                        };
+                        let next = core_window::preview_edge_snap_for_drag(
+                            seq, sx, sy, cur_pt.x, cur_pt.y,
+                        )
+                        .map(|(x, y, w, h, l)| {
+                            (
+                                x.round() as i32,
+                                y.round() as i32,
+                                w.round() as i32,
+                                h.round() as i32,
+                                l,
+                            )
+                        });
+                        if next != last_preview {
+                            last_preview = next;
+                            match next {
+                                Some((x, y, w, h, l)) => {
+                                    notify_overlay_immediate(UiOverlayEvent::ShowEdgeSnapPreview {
+                                        x,
+                                        y,
+                                        w,
+                                        h,
+                                        layout: l.to_string(),
+                                    });
+                                }
+                                None => notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview),
+                            }
+                        }
+                    }
+                    if last_preview.is_some() {
+                        notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview);
+                    }
+                });
+            } else {
+                if debug_edge_snap_enabled() {
+                    eprintln!(
+                        "[EDGE_SNAP][TAP] LeftMouseDown SKIPPED win_snap={} edge_snap={} overlay={}",
+                        cfg.window_snapping_enabled,
+                        cfg.edge_snap_enabled,
+                        OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
+                    );
+                }
+                DRAG_ACTIVE_SEQ.store(0, Ordering::SeqCst);
+                DRAG_STARTED_WHILE_EDGE_SNAP.store(false, Ordering::Relaxed);
+            }
+
             if !cfg.external_mouse_enabled || !cfg.mouse_chord_enabled {
                 LEFT_IS_HELD.store(false, Ordering::Relaxed);
                 return event;
@@ -269,6 +414,8 @@ unsafe extern "C" fn event_tap_callback(
                 } else if dt <= cfg.mouse_chord_threshold_ms {
                     LEFT_IS_HELD.store(false, Ordering::Relaxed);
                     RIGHT_IS_HELD.store(false, Ordering::Relaxed);
+                    DRAG_ACTIVE_SEQ.store(0, Ordering::SeqCst);
+                    DRAG_STARTED_WHILE_EDGE_SNAP.store(false, Ordering::Relaxed);
                     SUPPRESS_RIGHT_UP.store(true, Ordering::Relaxed);
                     trigger_system_action(&cfg.mouse_chord_action);
                     return std::ptr::null_mut();
@@ -277,6 +424,41 @@ unsafe extern "C" fn event_tap_callback(
         }
         K_CG_EVENT_LEFT_MOUSE_UP => {
             LEFT_IS_HELD.store(false, Ordering::Relaxed);
+            let started = DRAG_STARTED_WHILE_EDGE_SNAP.swap(false, Ordering::Relaxed);
+            let seq = DRAG_ACTIVE_SEQ.swap(0, Ordering::SeqCst);
+            let overlay = OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed);
+            if started {
+                notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview);
+            }
+            if started && !overlay {
+                let loc = CGEventGetLocation(event);
+                let sx = DRAG_START_X.load(Ordering::Relaxed) as f64;
+                let sy = DRAG_START_Y.load(Ordering::Relaxed) as f64;
+                let dx = (loc.x - sx).abs();
+                let dy = (loc.y - sy).abs();
+                if debug_edge_snap_enabled() {
+                    eprintln!(
+                        "[EDGE_SNAP][TAP] LeftMouseUp seq={} at ({:.1}, {:.1}) dx={:.1} dy={:.1}",
+                        seq, loc.x, loc.y, dx, dy
+                    );
+                }
+                if dx > 12.0 || dy > 12.0 {
+                    std::thread::spawn(move || {
+                        let res = core_window::try_edge_snap_frontmost_window_with_drag(
+                            seq, sx, sy, loc.x, loc.y,
+                        );
+                        if debug_edge_snap_enabled() {
+                            eprintln!("[EDGE_SNAP][TAP] try_edge_snap result: {:?}", res);
+                        }
+                    });
+                }
+            } else if debug_edge_snap_enabled() {
+                let loc = CGEventGetLocation(event);
+                eprintln!(
+                    "[EDGE_SNAP][TAP] LeftMouseUp ignored at ({:.1}, {:.1}) started={} overlay={}",
+                    loc.x, loc.y, started, overlay
+                );
+            }
         }
         K_CG_EVENT_RIGHT_MOUSE_DOWN => {
             if !cfg.external_mouse_enabled || !cfg.mouse_chord_enabled {
@@ -575,6 +757,7 @@ pub fn start_global_input_tap() {
 
             loop {
                 let trusted = core_window::is_accessibility_trusted();
+                CACHED_AX_TRUSTED.store(trusted, Ordering::Relaxed);
                 if !trusted {
                     TAP_ATTEMPTED_WHILE_TRUSTED.store(false, Ordering::SeqCst);
                     std::thread::sleep(std::time::Duration::from_secs(2));
@@ -600,16 +783,22 @@ pub fn start_global_input_tap() {
                 );
 
                 if !tap.is_null() {
-                    ACTIVE_TAP_PORT.store(tap as i64, Ordering::Relaxed);
+                    ACTIVE_TAP_PORT.store(tap as i64, Ordering::SeqCst);
                     crate::carbon_hotkeys::sync_window_tiling_carbon_hotkeys();
                     let src = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
                     let rl = CFRunLoopGetCurrent();
+                    ACTIVE_TAP_RUNLOOP.store(rl as i64, Ordering::SeqCst);
                     CFRunLoopAddSource(rl, src, kCFRunLoopCommonModes);
                     let should_enable = core_window::is_accessibility_trusted()
                         && crate::config::get_input_config().needs_event_tap();
                     CGEventTapEnable(tap, should_enable);
                     CFRunLoopRun();
-                    break;
+                    ACTIVE_TAP_PORT.store(0, Ordering::SeqCst);
+                    ACTIVE_TAP_RUNLOOP.store(0, Ordering::SeqCst);
+                    CFRelease(src);
+                    CFRelease(tap);
+                    TAP_ATTEMPTED_WHILE_TRUSTED.store(false, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(300));
                 }
             }
         })

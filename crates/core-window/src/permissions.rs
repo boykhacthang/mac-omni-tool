@@ -104,24 +104,64 @@ fn ensure_screen_recording_entry_registered() {
     }
 }
 
-/// Reset stale TCC entries (only when explicitly requested by user) and re-register fresh permission prompts.
-pub fn reset_and_request_permissions() {
+fn run_tccutil_reset(service: &str, bundle_id: &str) -> Result<(), String> {
+    match Command::new("tccutil")
+        .args(["reset", service, bundle_id])
+        .output()
+    {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let detail = if !stderr.is_empty() {
+                stderr
+            } else if !stdout.is_empty() {
+                stdout
+            } else {
+                format!("exit status {}", out.status)
+            };
+            Err(format!("tccutil reset {} ({}) thất bại: {}", service, bundle_id, detail))
+        }
+        Err(err) => Err(format!("Không thể chạy tccutil reset {}: {}", service, err)),
+    }
+}
+
+/// Reset TCC entries unconditionally (when explicitly requested by user) and re-register fresh permission prompts.
+pub fn reset_and_request_permissions() -> Result<String, String> {
     register_current_app_with_launch_services();
-    if !is_accessibility_trusted() {
-        let _ = Command::new("tccutil")
-            .args(["reset", "Accessibility", "com.khacthang.mac-omni-tool"])
-            .status();
-        let _ = prompt_accessibility_if_needed();
+    let bundle_id = "com.khacthang.mac-omni-tool";
+    let mut errors: Vec<String> = Vec::new();
+    let mut reset_services: Vec<&str> = Vec::new();
+
+    for service in ["Accessibility", "ScreenCapture"] {
+        match run_tccutil_reset(service, bundle_id) {
+            Ok(()) => reset_services.push(service),
+            Err(err) => errors.push(err),
+        }
     }
-    if !is_screen_recording_granted() {
-        let _ = Command::new("tccutil")
-            .args(["reset", "ScreenCapture", "com.khacthang.mac-omni-tool"])
-            .status();
-        ensure_screen_recording_entry_registered();
-    }
+
+    // Give tccd a short moment to flush revoked grants before re-requesting registration
+    std::thread::sleep(std::time::Duration::from_millis(160));
+    let _ = prompt_accessibility_if_needed();
+    ensure_screen_recording_entry_registered();
     let _ = Command::new("open")
         .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
         .spawn();
+
+    if errors.is_empty() {
+        Ok(format!(
+            "Đã reset quyền ({}) — hãy bật lại Accessibility & Screen Recording trong Cài đặt hệ thống.",
+            reset_services.join(", ")
+        ))
+    } else if !reset_services.is_empty() {
+        Err(format!(
+            "Đã reset {}; lỗi: {}",
+            reset_services.join(", "),
+            errors.join(" | ")
+        ))
+    } else {
+        Err(errors.join(" | "))
+    }
 }
 
 /// Open the corresponding macOS System Settings privacy pane when explicitly requested by the user in App Settings.

@@ -123,6 +123,14 @@ pub fn default_window_shortcuts() -> Vec<WindowShortcutBinding> {
             default_shortcut: "Ctrl+Option+N".to_string(),
             enabled: true,
         },
+        WindowShortcutBinding {
+            action: "restore".to_string(),
+            label: "Khôi phục kích thước cũ (Undo / Restore)".to_string(),
+            category: "Bố Cục Lớn".to_string(),
+            shortcut: "Ctrl+Option+Backspace".to_string(),
+            default_shortcut: "Ctrl+Option+Backspace".to_string(),
+            enabled: true,
+        },
     ]
 }
 
@@ -130,8 +138,21 @@ fn shortcuts_store() -> &'static Mutex<Vec<WindowShortcutBinding>> {
     SHORTCUTS_CACHE.get_or_init(|| {
         let path = config_file_path();
         if let Ok(data) = fs::read_to_string(&path) {
-            if let Ok(parsed) = serde_json::from_str::<Vec<WindowShortcutBinding>>(&data) {
+            if let Ok(mut parsed) = serde_json::from_str::<Vec<WindowShortcutBinding>>(&data) {
                 if !parsed.is_empty() {
+                    let defaults = default_window_shortcuts();
+                    let mut added = false;
+                    for d in defaults {
+                        if !parsed.iter().any(|p| p.action == d.action) {
+                            parsed.push(d);
+                            added = true;
+                        }
+                    }
+                    if added {
+                        if let Ok(json) = serde_json::to_string_pretty(&parsed) {
+                            let _ = fs::write(&path, json);
+                        }
+                    }
                     return Mutex::new(parsed);
                 }
             }
@@ -190,5 +211,24 @@ pub fn reset_window_shortcuts() -> Vec<WindowShortcutBinding> {
         let _ = fs::write(config_file_path(), json);
     }
     cloned
+}
+
+pub fn replace_window_shortcuts(
+    mut bindings: Vec<WindowShortcutBinding>,
+) -> Vec<WindowShortcutBinding> {
+    if bindings.is_empty() {
+        return reset_window_shortcuts();
+    }
+    for d in default_window_shortcuts() {
+        if !bindings.iter().any(|b| b.action == d.action) {
+            bindings.push(d);
+        }
+    }
+    let mut guard = shortcuts_store().lock().unwrap();
+    *guard = bindings.clone();
+    if let Ok(json) = serde_json::to_string_pretty(&bindings) {
+        let _ = fs::write(config_file_path(), json);
+    }
+    bindings
 }
 

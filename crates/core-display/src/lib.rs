@@ -4,9 +4,14 @@
 pub mod appearance;
 pub mod audio;
 pub mod brightness;
+pub mod caffeine;
+pub mod color_picker;
+pub mod ddc;
 pub mod ffi;
 pub mod models;
+pub mod ocr;
 pub mod screenshot;
+pub mod translate;
 
 pub use appearance::{is_dark_mode, set_dark_mode};
 pub use audio::{
@@ -16,14 +21,29 @@ pub use brightness::{
     compute_gamma_channels, get_display_system_state, list_displays, reset_all_display_filters,
     set_display_brightness, set_display_color_filter,
 };
+pub use caffeine::{get_keep_awake_status, set_keep_awake, stop_keep_awake, KeepAwakeStatus};
+pub use color_picker::{format_sampled_color, sample_rgba_pixel, SampledColor};
+pub use ddc::{
+    build_ddc_read_packet, build_ddc_write_packet, get_ddc_brightness, invalidate_ddc_cache,
+    parse_ddc_vcp_reply, set_ddc_brightness,
+};
 pub use ffi::{CGDirectDisplayID, CGError, CGGammaValue, CGPoint, CGRect, CGSize};
 pub use models::{
     AudioDeviceInfo, AudioSystemState, DisplayColorState, DisplayInfo, DisplaySystemState,
 };
+pub use ocr::{recognize_text_blocks_from_png, recognize_text_from_png, OcrTextBlock};
 pub use screenshot::{
     capture_all_displays_png, capture_all_displays_rgba8, capture_display_png,
-    capture_display_rgba8, find_display_containing_point, get_display_at_mouse_cursor,
-    get_mouse_cursor_position, CapturedDisplayRgba,
+    capture_display_rgba8, decode_png_bytes_to_rgba8, find_display_containing_point,
+    get_display_at_mouse_cursor, get_mouse_cursor_position, CapturedDisplayRgba,
+};
+pub use translate::{
+    addon_directory, addon_model_path, cancel_translation_addon_download, detect_text_language,
+    get_translation_addon_download_progress, get_translation_capability, language_display_name,
+    merge_wrapped_sentences, open_macos_translation_language_settings, remove_translation_addon,
+    should_skip_translation, start_translation_addon_download, translate_blocks_chunked,
+    translate_region_png, AddonDownloadProgress, LiveTranslationResult, TranslatedBlock, TranslationCapabilityKind,
+    TranslationCapabilityStatus, TranslationFailure,
 };
 
 #[cfg(test)]
@@ -95,6 +115,7 @@ mod tests {
                 software_dimming: 1.0,
                 warmth: 0.0,
                 supports_hardware_brightness: true,
+                brightness_mode: "native".to_string(),
             },
             DisplayInfo {
                 id: 2,
@@ -111,6 +132,7 @@ mod tests {
                 software_dimming: 0.8,
                 warmth: 0.2,
                 supports_hardware_brightness: false,
+                brightness_mode: "gamma".to_string(),
             },
         ];
 
@@ -123,5 +145,112 @@ mod tests {
         // Out-of-bounds falls back to main display (id=1)
         let d_fallback = find_display_containing_point(&displays, -500.0, -500.0);
         assert_eq!(d_fallback.id, 1);
+    }
+
+    #[test]
+    fn test_ddc_packets_color_picker_and_ocr_empty() {
+        let wp = build_ddc_write_packet(0x10, 50);
+        assert_eq!(wp[0], 0x84);
+        assert_eq!(wp[2], 0x10);
+        assert_eq!(wp[3], 0);
+        assert_eq!(wp[4], 50);
+
+        let rp = build_ddc_read_packet(0x10);
+        assert_eq!(rp[0], 0x82);
+        assert_eq!(rp[2], 0x10);
+
+        let reply = [0x6E, 0x88, 0x02, 0x00, 0x10, 0x00, 0x00, 100, 0x00, 64, 0x00];
+        assert_eq!(parse_ddc_vcp_reply(&reply), Some((64, 100)));
+        assert_eq!(parse_ddc_vcp_reply(&[0x6E, 0x88, 0x02, 0x01, 0, 0, 0, 100, 0, 50, 0]), None);
+
+        let c = format_sampled_color(59, 130, 246);
+        assert_eq!(c.hex, "#3B82F6");
+        assert_eq!(c.rgb, "rgb(59, 130, 246)");
+
+        let buf = [255u8, 0, 128, 255];
+        let sampled = sample_rgba_pixel(&buf, 1, 1, 0, 0).unwrap();
+        assert_eq!(sampled.hex, "#FF0080");
+
+        assert!(recognize_text_from_png(&[]).is_err());
+    }
+
+    #[test]
+    fn test_merge_wrapped_sentences_conservative_rules() {
+        let blocks = vec![
+            // Mid-sentence wrap -> should merge
+            OcrTextBlock {
+                text: "Select an area on screen to start".to_string(),
+                x: 0.05,
+                y: 0.10,
+                w: 0.80,
+                h: 0.05,
+            },
+            OcrTextBlock {
+                text: "live translation right away.".to_string(),
+                x: 0.05,
+                y: 0.16,
+                w: 0.55,
+                h: 0.05,
+            },
+            // Line after sentence-ending '.' -> stays separate!
+            OcrTextBlock {
+                text: "Options:".to_string(),
+                x: 0.05,
+                y: 0.22,
+                w: 0.30,
+                h: 0.05,
+            },
+            // Bullet item after header ':' -> stays separate!
+            OcrTextBlock {
+                text: "• Fast batch mode".to_string(),
+                x: 0.05,
+                y: 0.28,
+                w: 0.45,
+                h: 0.05,
+            },
+        ];
+        let merged = merge_wrapped_sentences(blocks, "en");
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].text, "Select an area on screen to start live translation right away.");
+        assert_eq!(merged[1].text, "Options:");
+        assert_eq!(merged[2].text, "• Fast batch mode");
+    }
+
+    #[test]
+    fn test_should_skip_translation_rules() {
+        // Empty, timestamps, pure numbers & punctuation
+        assert!(should_skip_translation("", "ja"));
+        assert!(should_skip_translation("   ", "en"));
+        assert!(should_skip_translation("07:51", "ja"));
+        assert!(should_skip_translation("12/17", "ja"));
+        assert!(should_skip_translation("100%", "en"));
+        assert!(should_skip_translation("--- ✓", "en"));
+
+        // URLs, emails, paths
+        assert!(should_skip_translation("https://github.com/boykhacthang", "en"));
+        assert!(should_skip_translation("dev@example.com", "ja"));
+        assert!(should_skip_translation("/usr/local/bin/tool", "en"));
+
+        // Short numeric/ID/unit labels
+        assert!(should_skip_translation("No.17:", "ja"));
+        assert!(should_skip_translation("No.16、24:", "ja"));
+        assert!(should_skip_translation("v2.3.6", "en"));
+        assert!(should_skip_translation("500ms", "en"));
+
+        // Short non-source-script labels inside CJK regions
+        assert!(should_skip_translation("Truong Manh Dat", "ja"));
+        assert!(should_skip_translation("catest-mail", "ja"));
+
+        // Real sentences MUST NOT be skipped
+        assert!(!should_skip_translation("2 dogs ran fast", "en"));
+        assert!(!should_skip_translation("Open Settings", "en"));
+        assert!(!should_skip_translation(
+            "ただし、catest-mail のAPIが500エラーを返していてテストできない状態みたいでした。",
+            "ja"
+        ));
+        assert!(!should_skip_translation(
+            "This longer English error description should still be translated properly.",
+            "ja"
+        ));
     }
 }

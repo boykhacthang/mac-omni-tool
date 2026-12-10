@@ -81,6 +81,7 @@ pub struct MiniPopoverState {
     pub quick_stats: core_monitor::MenuBarQuickStats,
     pub input_cfg: core_input::InputAutomationConfig,
     pub permissions: core_window::PermissionStatus,
+    pub keep_awake: core_display::KeepAwakeStatus,
     pub last_refresh: Instant,
 }
 
@@ -111,6 +112,7 @@ impl MiniPopoverState {
             },
             input_cfg: core_input::get_input_config(),
             permissions: core_window::get_permissions_status(),
+            keep_awake: core_display::get_keep_awake_status(),
             last_refresh: Instant::now() - Duration::from_secs(60),
         }
     }
@@ -121,6 +123,7 @@ impl MiniPopoverState {
         self.quick_stats = core_monitor::get_menubar_stats();
         self.input_cfg = core_input::get_input_config();
         self.permissions = core_window::get_permissions_status();
+        self.keep_awake = core_display::get_keep_awake_status();
         self.last_refresh = Instant::now();
     }
 
@@ -130,6 +133,7 @@ impl MiniPopoverState {
         if self.last_refresh.elapsed() >= Duration::from_secs(2) {
             self.quick_stats = core_monitor::get_menubar_stats();
             self.audio_state = core_display::get_audio_system_state();
+            self.keep_awake = core_display::get_keep_awake_status();
             if self.display_state.displays.is_empty() {
                 self.display_state = core_display::get_display_system_state();
             }
@@ -573,15 +577,66 @@ impl MiniPopoverState {
                 });
 
                 // ------------------------------------------------------------
-                // 6. 3 Equal Quick Action Buttons (Capture Region | Clipboard | F3)
+                // 5b. Keep Awake (Caffeine) Quick Toggle Card
                 // ------------------------------------------------------------
-                ui.columns(3, |cols| {
+                sub_card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(tr("☕ Keep Awake", "☕ Giữ máy thức"))
+                                .size(12.0)
+                                .strong()
+                                .color(p.text_primary),
+                        );
+                        if self.keep_awake.active {
+                            let badge_txt = match self.keep_awake.remaining_secs {
+                                Some(s) if s >= 60 => format!("{}m", (s + 59) / 60),
+                                Some(s) => format!("{}s", s),
+                                None => "∞".to_string(),
+                            };
+                            badge_pill(ui, &badge_txt, p.success, p.success_soft);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            let opts: &[(&str, Option<u64>, &str)] = &[
+                                ("∞", None, "indefinite"),
+                                ("1h", Some(3600), "1h"),
+                                ("15m", Some(900), "15m"),
+                                (tr("OFF", "TẮT"), Some(0), "off"),
+                            ];
+                            for &(lbl, dur, mode_key) in opts {
+                                let is_sel = if mode_key == "off" {
+                                    !self.keep_awake.active
+                                } else {
+                                    self.keep_awake.active && self.keep_awake.mode == mode_key
+                                };
+                                if (if is_sel {
+                                    primary_button(ui, lbl)
+                                } else {
+                                    secondary_button(ui, lbl)
+                                })
+                                .clicked()
+                                {
+                                    if let Ok(st) = core_display::set_keep_awake(dur) {
+                                        self.keep_awake = st;
+                                        let _ = proxy.send_event(AppUserEvent::SyncMenuBarConfig);
+                                    }
+                                }
+                            }
+                        });
+                    });
+                });
+
+                // ------------------------------------------------------------
+                // 6. 4 Equal Quick Action Buttons (Capture | Color | Clipboard | F3)
+                // ------------------------------------------------------------
+                ui.columns(4, |cols| {
                     let w0 = cols[0].available_width();
                     if smooth_borderless_button(
                         &mut cols[0],
                         [w0, 27.0],
-                        tr("📸 Capture", "📸 Chụp vùng"),
-                        12.0,
+                        tr("📸 Shot", "📸 Chụp"),
+                        11.5,
                         7.5,
                         false,
                     )
@@ -595,8 +650,23 @@ impl MiniPopoverState {
                     if smooth_borderless_button(
                         &mut cols[1],
                         [w1, 27.0],
-                        "📋 Clipboard",
-                        12.0,
+                        tr("🎨 Color", "🎨 Màu"),
+                        11.5,
+                        7.5,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        let _ = proxy.send_event(AppUserEvent::SetMiniExpanded(false));
+                        let _ = proxy.send_event(AppUserEvent::TriggerColorPicker);
+                    }
+
+                    let w2 = cols[2].available_width();
+                    if smooth_borderless_button(
+                        &mut cols[2],
+                        [w2, 27.0],
+                        "📋 Clip",
+                        11.5,
                         7.5,
                         false,
                     )
@@ -606,8 +676,8 @@ impl MiniPopoverState {
                         let _ = proxy.send_event(AppUserEvent::ToggleClipboardDrawer);
                     }
 
-                    let w2 = cols[2].available_width();
-                    if smooth_borderless_button(&mut cols[2], [w2, 27.0], "🚀 F3", 12.0, 7.5, false)
+                    let w3 = cols[3].available_width();
+                    if smooth_borderless_button(&mut cols[3], [w3, 27.0], "🚀 F3", 11.5, 7.5, false)
                         .clicked()
                     {
                         let _ = proxy.send_event(AppUserEvent::SetMiniExpanded(false));
@@ -646,7 +716,7 @@ impl MiniPopoverState {
                 });
 
                 // Auto-fit window height to content so there is never clipping or empty space
-                let needed_h = (ui.min_rect().height() + 22.0).clamp(360.0, 620.0) as f64;
+                let needed_h = (ui.min_rect().height() + 22.0).clamp(360.0, 680.0) as f64;
                 let cur_h = ctx.screen_rect().height() as f64;
                 if (needed_h - cur_h).abs() > 4.0 {
                     let _ = proxy.send_event(AppUserEvent::SetMiniHeight(needed_h));

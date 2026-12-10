@@ -1,0 +1,132 @@
+use core_display::{
+    get_translation_capability, translate_blocks_chunked, OcrTextBlock, TranslationCapabilityKind,
+};
+
+fn block(text: &str, y: f32) -> OcrTextBlock {
+    OcrTextBlock {
+        text: text.to_string(),
+        x: 0.05,
+        y,
+        w: 0.85,
+        h: 0.08,
+    }
+}
+
+fn main() {
+    let on_main = unsafe { libc::pthread_main_np() != 0 };
+    assert!(
+        on_main,
+        "live_translate_e2e requires harness = false so Apple Translation XPC runs on the main thread"
+    );
+
+    let cap = get_translation_capability("vi");
+    if cap.kind != TranslationCapabilityKind::ReadyOffline {
+        println!(
+            "[live_translate_e2e] skipped: capability={:?} (macOS {}, target={})",
+            cap.kind, cap.macos_major, cap.target_lang
+        );
+        return;
+    }
+
+    // Exercise 6 lines across 2 sequential chunks (4 + 2) to verify warm session reuse and callbacks.
+    let en_blocks = vec![
+        block("Snap windows to top or bottom half", 0.05),
+        block("Open Settings", 0.16),
+        block("Copy selected text", 0.27),
+        block("Close this window", 0.38),
+        block("Translate region live", 0.49),
+        block("Done and verified", 0.60),
+    ];
+
+    let mut progress_calls = 0usize;
+    let en_res = translate_blocks_chunked(
+        en_blocks,
+        "vi",
+        false,
+        4,
+        || false,
+        |partial, done, total| {
+            progress_calls += 1;
+            println!(
+                "[live_translate_e2e] EN->VI progress chunk #{}: {}/{} ({} blocks)",
+                progress_calls,
+                done,
+                total,
+                partial.blocks.len()
+            );
+        },
+    )
+    .expect("EN->VI live_translate_e2e must succeed without Unable to Translate");
+
+    assert_eq!(
+        progress_calls, 7,
+        "expected 1 initial + 6 per-line streaming progress callbacks"
+    );
+    assert_eq!(en_res.source_lang, "en");
+    assert_eq!(en_res.target_lang, "vi");
+    assert_eq!(en_res.blocks.len(), 6);
+    for (i, b) in en_res.blocks.iter().enumerate() {
+        assert!(
+            !b.translated.trim().is_empty(),
+            "EN->VI block {} translated text should not be empty",
+            i
+        );
+        println!("[live_translate_e2e] EN->VI [{}]: {:?} -> {:?}", i, b.original, b.translated);
+    }
+
+    // Mix pass-through metadata ("Truong Manh Dat", "No.17:", "07:51") + duplicate "設定を開く" cells;
+    // expected callbacks: 1 initial (3/6 skipped) + 2 unique JA calls (4/6, then deduplicated 6/6).
+    let ja_blocks = vec![
+        block("Truong Manh Dat", 0.05),
+        block("再診断の回答きました。", 0.18),
+        block("No.17:", 0.30),
+        block("設定を開く", 0.42),
+        block("設定を開く", 0.54),
+        block("07:51", 0.66),
+    ];
+    let mut ja_progress_calls = 0usize;
+    let ja_res = translate_blocks_chunked(
+        ja_blocks,
+        "vi",
+        false,
+        4,
+        || false,
+        |partial, done, total| {
+            ja_progress_calls += 1;
+            println!(
+                "[live_translate_e2e] JA->VI stream #{}: {}/{} ({} blocks)",
+                ja_progress_calls,
+                done,
+                total,
+                partial.blocks.len()
+            );
+        },
+    )
+    .expect("JA->VI live_translate_e2e must succeed");
+
+    assert_eq!(
+        ja_progress_calls, 3,
+        "expected 1 initial + 2 unique streamed JA lines (3 pass-through + 1 duplicate saved)"
+    );
+    assert_eq!(ja_res.source_lang, "ja");
+    assert_eq!(ja_res.target_lang, "vi");
+    assert_eq!(ja_res.blocks.len(), 6);
+    assert_eq!(ja_res.blocks[0].translated, "Truong Manh Dat");
+    assert_eq!(ja_res.blocks[2].translated, "No.17:");
+    assert_eq!(ja_res.blocks[5].translated, "07:51");
+    assert_eq!(ja_res.blocks[3].translated, ja_res.blocks[4].translated);
+    for &idx in &[1usize, 3usize, 4usize] {
+        let b = &ja_res.blocks[idx];
+        assert!(
+            !b.translated.trim().is_empty() && b.translated != b.original,
+            "JA->VI block {} should translate cleanly: {:?}",
+            idx,
+            b
+        );
+    }
+    for (i, b) in ja_res.blocks.iter().enumerate() {
+        println!("[live_translate_e2e] JA->VI [{}]: {:?} -> {:?}", i, b.original, b.translated);
+    }
+
+    println!("[live_translate_e2e] PASSED");
+}

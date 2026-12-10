@@ -17,13 +17,18 @@ pub use permissions::{
     reset_and_request_permissions,
 };
 pub use shortcuts::{
-    default_window_shortcuts, get_window_shortcuts, reset_window_shortcuts, update_window_shortcut,
+    default_window_shortcuts, get_window_shortcuts, replace_window_shortcuts,
+    reset_window_shortcuts, update_window_shortcut,
 };
 pub use switcher::{focus_window, list_open_windows};
 pub use tiling::{
-    compute_snap_rect, compute_snap_rect_for_displays, frontmost_application_pid,
-    get_all_display_bounds, primary_display_height, register_own_window_snap_callback,
-    snap_focused_window,
+    compute_snap_rect, compute_snap_rect_for_displays, compute_snap_rect_for_visible_displays,
+    detect_edge_snap_layout, detect_edge_snap_layout_with_visible, frontmost_application_pid,
+    get_all_display_bounds, get_all_display_full_and_visible_bounds,
+    get_all_display_visible_bounds, is_valid_edge_snap_drag, preview_edge_snap_for_drag,
+    primary_display_height, record_edge_snap_drag_start, record_edge_snap_drag_start_seq,
+    register_own_window_snap_callback, snap_focused_window, snap_focused_window_at,
+    try_edge_snap_frontmost_window_at, try_edge_snap_frontmost_window_with_drag,
 };
 
 #[cfg(test)]
@@ -73,7 +78,7 @@ mod tests {
     #[test]
     fn test_window_shortcuts_conflict_detection() {
         let defaults = default_window_shortcuts();
-        assert_eq!(defaults.len(), 13);
+        assert_eq!(defaults.len(), 14);
         let center_binding = defaults
             .iter()
             .find(|b| b.action == "center")
@@ -84,5 +89,214 @@ mod tests {
         let _ = reset_window_shortcuts();
         let err = update_window_shortcut("right_half", "Ctrl+Option+Left", true);
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_visible_frame_and_edge_snap_detection() {
+        // Simulates a MacBook with 37px Notch Menu Bar + 60px bottom Dock + 50px left Dock
+        let visible = vec![CGRect {
+            origin: CGPoint { x: 50.0, y: 37.0 },
+            size: CGSize {
+                width: 1390.0,
+                height: 803.0,
+            },
+        }];
+        let (lx, ly, lw, lh) =
+            compute_snap_rect_for_visible_displays(&visible, "left_half", 200.0, 200.0);
+        assert_eq!((lx, ly, lw, lh), (50.0, 37.0, 695.0, 803.0));
+
+        let (mx, my, mw, mh) =
+            compute_snap_rect_for_visible_displays(&visible, "maximize", 200.0, 200.0);
+        assert_eq!((mx, my, mw, mh), (50.0, 37.0, 1390.0, 803.0));
+
+        // Edge snap detection across full display bounds
+        let full = vec![CGRect {
+            origin: CGPoint { x: 0.0, y: 0.0 },
+            size: CGSize {
+                width: 1440.0,
+                height: 900.0,
+            },
+        }];
+        assert_eq!(detect_edge_snap_layout(&full, 5.0, 5.0), Some("top_left"));
+        assert_eq!(detect_edge_snap_layout(&full, 1435.0, 5.0), Some("top_right"));
+        assert_eq!(detect_edge_snap_layout(&full, 5.0, 895.0), Some("bottom_left"));
+        assert_eq!(detect_edge_snap_layout(&full, 1435.0, 895.0), Some("bottom_right"));
+        assert_eq!(detect_edge_snap_layout(&full, 4.0, 450.0), Some("left_half"));
+        assert_eq!(detect_edge_snap_layout(&full, 1436.0, 450.0), Some("right_half"));
+        assert_eq!(detect_edge_snap_layout(&full, 720.0, 4.0), Some("maximize"));
+        assert_eq!(detect_edge_snap_layout(&full, 720.0, 450.0), None);
+
+        // Notch screen Menu Bar bump (visible_top = 37.0)
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&full, &visible, 720.0, 38.0),
+            Some("maximize")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&full, &visible, 25.0, 38.0),
+            Some("top_left")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&full, &visible, 1415.0, 38.0),
+            Some("top_right")
+        );
+
+        // Dual-monitor layout: external 1080p on left (-1920..0, -98..982), Notch MacBook on right (0..1512, 0..982)
+        let dual_full = vec![
+            CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize {
+                    width: 1512.0,
+                    height: 982.0,
+                },
+            },
+            CGRect {
+                origin: CGPoint {
+                    x: -1920.0,
+                    y: -98.0,
+                },
+                size: CGSize {
+                    width: 1920.0,
+                    height: 1080.0,
+                },
+            },
+        ];
+        let dual_vis = vec![
+            CGRect {
+                origin: CGPoint { x: 0.0, y: 33.0 },
+                size: CGSize {
+                    width: 1512.0,
+                    height: 889.0,
+                },
+            },
+            CGRect {
+                origin: CGPoint {
+                    x: -1920.0,
+                    y: -98.0,
+                },
+                size: CGSize {
+                    width: 1920.0,
+                    height: 1080.0,
+                },
+            },
+        ];
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, -1915.0, 400.0),
+            Some("left_half")
+        );
+        // Shared border x=0: -5 belongs strictly to left monitor's right edge!
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, -5.0, 400.0),
+            Some("right_half")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, 5.0, 400.0),
+            Some("left_half")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, 1508.0, 400.0),
+            Some("right_half")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, 750.0, 35.0),
+            Some("maximize")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, -900.0, -95.0),
+            Some("maximize")
+        );
+        // Top-left & top-right edge bands -> top_half (1/2 top), bottom center -> bottom_half (1/2 bottom)
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, -1600.0, -95.0),
+            Some("top_half")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, 200.0, 36.0),
+            Some("top_half")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, 1250.0, 36.0),
+            Some("top_half")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, -960.0, 975.0),
+            Some("bottom_half")
+        );
+        assert_eq!(
+            detect_edge_snap_layout_with_visible(&dual_full, &dual_vis, 756.0, 916.0),
+            Some("bottom_half")
+        );
+    }
+
+    #[test]
+    fn test_is_valid_edge_snap_drag_cases() {
+        // 1. Normal titlebar drag to left edge -> valid
+        assert!(is_valid_edge_snap_drag(
+            (400.0, 212.0),
+            (5.0, 400.0),
+            100,
+            (-200.0, 388.0, 700.0, 480.0),
+            Some((100, 100.0, 200.0, 700.0, 480.0)),
+            true
+        ));
+
+        // 2. Clamped-top straight-up drag into Menu Bar -> valid even when wy == sy
+        assert!(is_valid_edge_snap_drag(
+            (500.0, 45.0),
+            (500.0, 10.0),
+            100,
+            (200.0, 33.0, 800.0, 600.0),
+            Some((100, 200.0, 33.0, 800.0, 600.0)),
+            true
+        ));
+
+        // 3. Horizontal Chrome tab drag inside titlebar without moving window -> rejected!
+        assert!(!is_valid_edge_snap_drag(
+            (1300.0, 45.0),
+            (1505.0, 45.0),
+            100,
+            (200.0, 33.0, 1312.0, 800.0),
+            Some((100, 200.0, 33.0, 1312.0, 800.0)),
+            true
+        ));
+
+        // 4. Right-edge window resize (top-left anchored) -> rejected!
+        assert!(!is_valid_edge_snap_drag(
+            (900.0, 300.0),
+            (1508.0, 300.0),
+            100,
+            (200.0, 100.0, 1308.0, 600.0),
+            Some((100, 200.0, 100.0, 700.0, 600.0)),
+            true
+        ));
+
+        // 5. Left-edge window resize (right edge anchored) -> rejected!
+        assert!(!is_valid_edge_snap_drag(
+            (200.0, 300.0),
+            (5.0, 300.0),
+            100,
+            (5.0, 100.0, 895.0, 600.0),
+            Some((100, 200.0, 100.0, 700.0, 600.0)),
+            true
+        ));
+
+        // 6. Content text selection inside window body -> rejected!
+        assert!(!is_valid_edge_snap_drag(
+            (400.0, 400.0),
+            (5.0, 400.0),
+            100,
+            (0.0, 100.0, 1000.0, 700.0),
+            Some((100, 0.0, 100.0, 1000.0, 700.0)),
+            true
+        ));
+
+        // 7. Previously unfocused background window clicked in header & dragged to corner -> valid
+        assert!(is_valid_edge_snap_drag(
+            (500.0, 212.0),
+            (1505.0, 880.0),
+            200,
+            (950.0, 820.0, 700.0, 480.0),
+            Some((100, 100.0, 100.0, 700.0, 600.0)),
+            true
+        ));
     }
 }

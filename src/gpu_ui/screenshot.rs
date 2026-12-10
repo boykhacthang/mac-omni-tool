@@ -7,6 +7,19 @@ use egui::{
     TextureHandle, TextureOptions, Vec2,
 };
 use egui_winit::winit::event_loop::EventLoopProxy;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+enum TranslateJobState {
+    Loading {
+        done: usize,
+        total: usize,
+        partial: Option<core_display::LiveTranslationResult>,
+    },
+    Ready(core_display::LiveTranslationResult),
+    Failed(core_display::TranslationFailure),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AnnotationTool {
@@ -17,6 +30,7 @@ pub enum AnnotationTool {
     Pen,
     Text,
     Mosaic,
+    Eyedropper,
 }
 
 #[derive(Clone)]
@@ -94,6 +108,7 @@ pub struct ScreenshotSlotUi {
     pub bg_texture: Option<TextureHandle>,
     pub selection: Option<Rect>,
     pub fullscreen_picker_mode: bool,
+    pub eyedropper_only_mode: bool,
     pub tool: AnnotationTool,
     pub stroke_color: Color32,
     pub stroke_width: f32,
@@ -108,6 +123,21 @@ pub struct ScreenshotSlotUi {
     pub selected_text_idx: Option<usize>,
     pub toolbar_size: Vec2,
     pub last_toolbar_rect: Option<Rect>,
+    translate_job: Arc<Mutex<Option<TranslateJobState>>>,
+    translate_active: bool,
+    translate_overlay_mode: bool,
+    translate_font_scale: f32,
+    translate_merge_sentences: bool,
+    translate_target_lang: String,
+    translate_seq: Arc<AtomicU64>,
+    cached_ocr_blocks: Arc<Mutex<Option<Vec<core_display::OcrTextBlock>>>>,
+    translate_result_cache: Arc<
+        Mutex<std::collections::HashMap<(String, bool), core_display::LiveTranslationResult>>,
+    >,
+    translate_hidden_blocks: std::collections::HashSet<usize>,
+    last_translate_block_rects: Vec<(usize, Rect)>,
+    last_translate_area_rect: Option<Rect>,
+    repaint_proxy: Option<EventLoopProxy<AppUserEvent>>,
 }
 
 impl ScreenshotSlotUi {
@@ -124,6 +154,7 @@ impl ScreenshotSlotUi {
             bg_texture: None,
             selection: None,
             fullscreen_picker_mode: false,
+            eyedropper_only_mode: false,
             tool: AnnotationTool::Rect,
             stroke_color: Color32::from_rgb(239, 68, 68),
             stroke_width: 4.0,
@@ -138,6 +169,19 @@ impl ScreenshotSlotUi {
             selected_text_idx: None,
             toolbar_size: egui::vec2(820.0, 42.0),
             last_toolbar_rect: None,
+            translate_job: Arc::new(Mutex::new(None)),
+            translate_active: false,
+            translate_overlay_mode: true,
+            translate_font_scale: 1.0_f32,
+            translate_merge_sentences: false,
+            translate_target_lang: "vi".to_string(),
+            translate_seq: Arc::new(AtomicU64::new(0)),
+            cached_ocr_blocks: Arc::new(Mutex::new(None)),
+            translate_result_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            translate_hidden_blocks: std::collections::HashSet::new(),
+            last_translate_block_rects: Vec::new(),
+            last_translate_area_rect: None,
+            repaint_proxy: None,
         }
     }
 
@@ -151,17 +195,27 @@ impl ScreenshotSlotUi {
         raw_rgba: Vec<u8>,
         preselect_fullscreen: bool,
         fullscreen_picker_mode: bool,
+        start_in_eyedropper: bool,
     ) {
         self.clear_memory();
         self.display_name = display_name;
         self.logical_w = logical_w.max(1) as f32;
         self.logical_h = logical_h.max(1) as f32;
         self.fullscreen_picker_mode = fullscreen_picker_mode;
+        self.eyedropper_only_mode = start_in_eyedropper;
         self.pixel_w = pixel_w;
         self.pixel_h = pixel_h;
         self.raw_rgba = raw_rgba;
+        let cfg = core_input::get_input_config();
+        self.translate_target_lang = if cfg.live_translate_target_lang.trim().is_empty() {
+            "vi".to_string()
+        } else {
+            cfg.live_translate_target_lang
+        };
 
-        if preselect_fullscreen {
+        if start_in_eyedropper {
+            self.tool = AnnotationTool::Eyedropper;
+        } else if preselect_fullscreen {
             self.selection = Some(Rect::from_min_size(
                 Pos2::ZERO,
                 egui::vec2(self.logical_w, self.logical_h),
@@ -170,9 +224,59 @@ impl ScreenshotSlotUi {
         }
     }
 
+    pub fn clear_translate_state(&mut self) {
+        self.translate_seq.fetch_add(1, Ordering::SeqCst);
+        self.translate_active = false;
+        self.last_translate_area_rect = None;
+        self.last_translate_block_rects.clear();
+        self.translate_hidden_blocks.clear();
+        *self.translate_job.lock().unwrap() = None;
+        *self.cached_ocr_blocks.lock().unwrap() = None;
+        self.translate_result_cache.lock().unwrap().clear();
+    }
+
+    /// Hide the active live-translation overlay for the current capture selection while keeping
+    /// OCR blocks, completed translations, and per-line toggles warm in the session cache.
+    pub fn hide_translate_overlay(&mut self) {
+        let is_loading = matches!(
+            *self.translate_job.lock().unwrap(),
+            Some(TranslateJobState::Loading { .. })
+        );
+        if is_loading {
+            self.translate_seq.fetch_add(1, Ordering::SeqCst);
+            *self.translate_job.lock().unwrap() = None;
+        }
+        self.translate_active = false;
+        self.last_translate_area_rect = None;
+        self.last_translate_block_rects.clear();
+    }
+
+    fn hit_test_translate_block(&self, pos: Pos2) -> Option<usize> {
+        if !self.translate_active || !self.translate_overlay_mode {
+            return None;
+        }
+        for &(blk_idx, rect) in self.last_translate_block_rects.iter().rev() {
+            if rect.contains(pos) {
+                return Some(blk_idx);
+            }
+        }
+        None
+    }
+
+    fn is_on_selection_resize_handle(&self, pos: Pos2) -> bool {
+        let Some(sel) = self.selection else {
+            return false;
+        };
+        Self::resize_handle_rects(sel)
+            .into_iter()
+            .any(|(_, h_rect)| h_rect.expand(4.0).contains(pos))
+    }
+
     pub fn clear_selection(&mut self) {
         self.selection = None;
+        self.eyedropper_only_mode = false;
         self.last_toolbar_rect = None;
+        self.clear_translate_state();
         self.annotations.clear();
         self.active_annotation = None;
         self.active_annotation_anchor = None;
@@ -319,14 +423,18 @@ impl ScreenshotSlotUi {
     }
 
     pub fn render(&mut self, ctx: &egui::Context, proxy: &EventLoopProxy<AppUserEvent>) {
+        self.repaint_proxy = Some(proxy.clone());
         // Keyboard shortcuts: Escape cancels active text input first, else closes overlay;
         // Enter / Cmd+C copies, Cmd+S / Cmd+Shift+S saves, Cmd+Z undoes (when not editing text).
         let mut trigger_copy = false;
         let mut trigger_save = false;
         let mut trigger_save_as = false;
+        let mut trigger_ocr = false;
+        let mut trigger_translate = false;
         let mut cancel_text_only = false;
         let mut close_overlay = false;
         let text_open = self.text_input_pos.is_some();
+        let live_tr_enabled = core_input::get_input_config().live_translate_enabled;
         ctx.input(|i| {
             if i.modifiers.command && (i.key_pressed(Key::W) || i.key_pressed(Key::Q)) {
                 close_overlay = true;
@@ -337,10 +445,20 @@ impl ScreenshotSlotUi {
                     close_overlay = true;
                 }
             } else if !text_open {
-                if (i.key_pressed(Key::Enter) || (i.modifiers.command && i.key_pressed(Key::C)))
+                if i.key_pressed(Key::I) {
+                    self.tool = AnnotationTool::Eyedropper;
+                } else if (i.key_pressed(Key::Enter) || (i.modifiers.command && i.key_pressed(Key::C)))
                     && self.selection.is_some()
                 {
                     trigger_copy = true;
+                } else if i.modifiers.command && i.key_pressed(Key::E) && self.selection.is_some() {
+                    trigger_ocr = true;
+                } else if live_tr_enabled
+                    && i.modifiers.command
+                    && i.key_pressed(Key::T)
+                    && self.selection.is_some()
+                {
+                    trigger_translate = true;
                 } else if i.modifiers.command
                     && i.modifiers.shift
                     && i.key_pressed(Key::S)
@@ -368,6 +486,19 @@ impl ScreenshotSlotUi {
         if close_overlay {
             let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
             return;
+        }
+        if trigger_ocr {
+            self.run_ocr_and_finish(proxy);
+            return;
+        }
+        if trigger_translate {
+            if self.translate_active {
+                self.hide_translate_overlay();
+                ctx.request_repaint();
+            } else {
+                let tgt = self.translate_target_lang.clone();
+                self.start_live_translate(ctx, &tgt);
+            }
         }
         if trigger_copy {
             self.export_and_finish(true, false, proxy);
@@ -510,6 +641,8 @@ impl ScreenshotSlotUi {
         let mut toolbar_area_rect: Option<Rect> = None;
         let mut toolbar_interacted = false;
         let mut do_copy = false;
+        let mut do_ocr = false;
+        let mut do_translate = false;
         let mut do_save = false;
         let mut do_save_as = false;
         let mut do_cancel = false;
@@ -576,6 +709,14 @@ impl ScreenshotSlotUi {
                                             tr(
                                                 "Select & move text or region (double-click text to edit, Backspace to delete)",
                                                 "Chọn & di chuyển chữ hoặc vùng (nhấp đúp chữ để sửa, Backspace để xóa)",
+                                            ),
+                                        ),
+                                        (
+                                            AnnotationTool::Eyedropper,
+                                            "🎨",
+                                            tr(
+                                                "Color Picker / Eyedropper (I)",
+                                                "Chấm mã màu màn hình (I)",
                                             ),
                                         ),
                                     ];
@@ -771,6 +912,47 @@ impl ScreenshotSlotUi {
                                             ),
                                         )
                                     };
+                                    let ocr_btn = secondary_button(ui, "🔤 OCR").on_hover_text(tr(
+                                        "Extract text from selection via macOS Vision OCR (Cmd+E)",
+                                        "Trích xuất chữ trong vùng chọn bằng macOS Vision OCR (Cmd+E)",
+                                    ));
+                                    if ocr_btn.hovered() || ocr_btn.clicked() {
+                                        toolbar_interacted = true;
+                                    }
+                                    if ocr_btn.clicked() {
+                                        do_ocr = true;
+                                    }
+
+                                    if live_tr_enabled {
+                                        let is_loading = self.translate_active
+                                            && matches!(
+                                                *self.translate_job.lock().unwrap(),
+                                                Some(TranslateJobState::Loading { .. })
+                                            );
+                                        let tr_lbl = if is_loading {
+                                            tr("🌐 Translating...", "🌐 Đang dịch...")
+                                        } else if self.translate_active {
+                                            tr("🌐 Hide", "🌐 Ẩn dịch")
+                                        } else {
+                                            tr("🌐 Translate", "🌐 Dịch")
+                                        };
+                                        let tr_btn = if self.translate_active {
+                                            primary_button(ui, tr_lbl)
+                                        } else {
+                                            secondary_button(ui, tr_lbl)
+                                        }
+                                        .on_hover_text(tr(
+                                            "Detect & translate text directly on screen via Apple Translation (Cmd+T)",
+                                            "Tự nhận diện & dịch trực tiếp trên màn hình bằng Apple Translation (Cmd+T)",
+                                        ));
+                                        if tr_btn.hovered() || tr_btn.clicked() {
+                                            toolbar_interacted = true;
+                                        }
+                                        if tr_btn.clicked() {
+                                            do_translate = true;
+                                        }
+                                    }
+
                                     let save_btn = secondary_button(ui, tr("💾 Save", "💾 Lưu PNG"))
                                         .on_hover_text(save_tip);
                                     if save_btn.hovered() || save_btn.clicked() {
@@ -826,6 +1008,19 @@ impl ScreenshotSlotUi {
             }
         }
 
+        if do_ocr {
+            self.run_ocr_and_finish(proxy);
+            return;
+        }
+        if do_translate {
+            if self.translate_active {
+                self.hide_translate_overlay();
+                ctx.request_repaint();
+            } else {
+                let tgt = self.translate_target_lang.clone();
+                self.start_live_translate(ctx, &tgt);
+            }
+        }
         if do_copy {
             self.export_and_finish(true, false, proxy);
             return;
@@ -842,6 +1037,19 @@ impl ScreenshotSlotUi {
             let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
             return;
         }
+
+        // 2b. Live Translation Floating Control Bar / Panel (Foreground Area)
+        let mut translate_area_rect: Option<Rect> = None;
+        let mut translate_ui_interacted = false;
+        if self.translate_active && !is_dragging_canvas {
+            if let Some(sel) = self.selection {
+                let (ar, interacted) =
+                    self.render_live_translate_foreground_area(ctx, screen_rect, sel, proxy);
+                translate_area_rect = ar;
+                translate_ui_interacted = interacted;
+            }
+        }
+        self.last_translate_area_rect = translate_area_rect;
 
         // 3. Fullscreen Canvas Panel (drawn behind Foreground Areas)
         egui::CentralPanel::default()
@@ -871,13 +1079,19 @@ impl ScreenshotSlotUi {
                 let in_ui_overlay = !is_dragging_canvas
                     && (toolbar_interacted
                         || text_ui_interacted
+                        || translate_ui_interacted
                         || pointer_pos
                             .is_some_and(|pt| {
                                 toolbar_area_rect.is_some_and(|tr| tr.expand(4.0).contains(pt))
                                     || text_area_rect
                                         .is_some_and(|tr| tr.expand(4.0).contains(pt))
+                                    || translate_area_rect
+                                        .is_some_and(|tr| tr.expand(4.0).contains(pt))
                                     || self
                                         .last_toolbar_rect
+                                        .is_some_and(|lr| lr.expand(4.0).contains(pt))
+                                    || self
+                                        .last_translate_area_rect
                                         .is_some_and(|lr| lr.expand(4.0).contains(pt))
                             }));
 
@@ -899,11 +1113,30 @@ impl ScreenshotSlotUi {
                         ctx.request_repaint();
                     }
                 } else if !in_ui_overlay {
-                    self.handle_canvas_pointer(ctx, panel_rect, proxy);
-                    self.update_canvas_cursor(ctx, pointer_pos);
+                    let hovered_tr_blk = if !is_dragging_canvas
+                        && self.tool != AnnotationTool::Eyedropper
+                    {
+                        pointer_pos
+                            .filter(|p| !self.is_on_selection_resize_handle(*p))
+                            .and_then(|p| self.hit_test_translate_block(p))
+                    } else {
+                        None
+                    };
+                    if let Some(blk_idx) = hovered_tr_blk {
+                        if ctx.input(|i| i.pointer.primary_pressed()) {
+                            if !self.translate_hidden_blocks.remove(&blk_idx) {
+                                self.translate_hidden_blocks.insert(blk_idx);
+                            }
+                            ctx.request_repaint();
+                        }
+                        ctx.set_cursor_icon(CursorIcon::PointingHand);
+                    } else {
+                        self.handle_canvas_pointer(ctx, panel_rect, proxy);
+                        self.update_canvas_cursor(ctx, pointer_pos);
+                    }
                 }
 
-                // Draw dark dimming mask outside selection
+                // Draw dark dimming mask outside selection (skip in dedicated Eyedropper mode)
                 let dim_color = Color32::from_rgba_unmultiplied(2, 6, 23, 145);
                 if let Some(sel) = self.selection {
                     let s = sel.intersect(panel_rect);
@@ -951,7 +1184,7 @@ impl ScreenshotSlotUi {
                             dim_color,
                         );
                     }
-                } else {
+                } else if !self.eyedropper_only_mode {
                     ui.painter()
                         .rect_filled(panel_rect, Rounding::ZERO, dim_color);
                     // Only show a compact top badge in fullscreen display-picker mode
@@ -1074,6 +1307,35 @@ impl ScreenshotSlotUi {
                         FontId::proportional(11.5),
                         Color32::WHITE,
                     );
+
+                    // Live Translation inline overlay blocks (supports progressive per-line streaming + click-to-toggle)
+                    if self.translate_active && self.translate_overlay_mode {
+                        let job_snap = self.translate_job.lock().unwrap().clone();
+                        match job_snap {
+                            Some(TranslateJobState::Ready(res))
+                            | Some(TranslateJobState::Loading {
+                                partial: Some(res), ..
+                            }) => {
+                                self.last_translate_block_rects = self.paint_live_translate_blocks(
+                                    ctx,
+                                    ui.painter(),
+                                    panel_rect,
+                                    sel,
+                                    &res,
+                                    pointer_pos,
+                                );
+                            }
+                            _ => {
+                                self.last_translate_block_rects.clear();
+                            }
+                        }
+                    } else {
+                        self.last_translate_block_rects.clear();
+                    }
+                }
+
+                if self.tool == AnnotationTool::Eyedropper && !in_ui_overlay {
+                    self.render_eyedropper_loupe(ui.painter(), panel_rect, pointer_pos);
                 }
             });
     }
@@ -1202,27 +1464,50 @@ impl ScreenshotSlotUi {
         }
         if let Some(drag) = self.drag_action.take() {
             changed = true;
-            if let DragAction::CreateNew { previous, .. } = drag {
-                if let Some(sel) = self.selection {
-                    if sel.width() < 8.0 || sel.height() < 8.0 {
-                        // Click without drag restores previous selection if one existed,
-                        // otherwise selects fullscreen in picker mode or clears.
-                        if let Some(prev) = previous {
-                            self.selection = Some(prev);
-                        } else if self.fullscreen_picker_mode {
-                            self.selection = Some(Rect::from_min_size(
-                                Pos2::ZERO,
-                                egui::vec2(self.logical_w, self.logical_h),
-                            ));
-                            self.tool = AnnotationTool::Rect;
+            match drag {
+                DragAction::CreateNew { previous, .. } => {
+                    if let Some(sel) = self.selection {
+                        if sel.width() < 8.0 || sel.height() < 8.0 {
+                            // Click without drag restores previous selection if one existed,
+                            // otherwise selects fullscreen in picker mode or clears.
+                            if let Some(prev) = previous {
+                                self.selection = Some(prev);
+                            } else if self.fullscreen_picker_mode {
+                                self.selection = Some(Rect::from_min_size(
+                                    Pos2::ZERO,
+                                    egui::vec2(self.logical_w, self.logical_h),
+                                ));
+                                self.tool = AnnotationTool::Rect;
+                            } else {
+                                self.selection = None;
+                                self.clear_translate_state();
+                            }
                         } else {
-                            self.selection = None;
+                            if self.annotations.is_empty() {
+                                // Region selection completed -> default active tool to Rect
+                                self.tool = AnnotationTool::Rect;
+                            }
+                            self.clear_translate_state();
+                            let cfg = core_input::get_input_config();
+                            if cfg.live_translate_enabled
+                                && cfg.live_translate_auto_on_capture
+                                && sel.width() >= 16.0
+                                && sel.height() >= 16.0
+                            {
+                                let tgt = if cfg.live_translate_target_lang.trim().is_empty() {
+                                    "vi".to_string()
+                                } else {
+                                    cfg.live_translate_target_lang
+                                };
+                                self.start_live_translate(ctx, &tgt);
+                            }
                         }
-                    } else if self.annotations.is_empty() {
-                        // Region selection completed -> default active tool to Rect
-                        self.tool = AnnotationTool::Rect;
                     }
                 }
+                DragAction::Resize { .. } | DragAction::MoveSelection(_) => {
+                    self.clear_translate_state();
+                }
+                DragAction::MoveText { .. } => {}
             }
         }
         if changed {
@@ -1236,9 +1521,10 @@ impl ScreenshotSlotUi {
         screen_rect: Rect,
         proxy: &EventLoopProxy<AppUserEvent>,
     ) {
-        let (pressed, down, released, pos) = ctx.input(|i| {
+        let (pressed, right_pressed, down, released, pos) = ctx.input(|i| {
             (
                 i.pointer.primary_pressed(),
+                i.pointer.secondary_pressed(),
                 i.pointer.primary_down(),
                 i.pointer.primary_released(),
                 i.pointer.interact_pos().or_else(|| i.pointer.latest_pos()),
@@ -1251,6 +1537,27 @@ impl ScreenshotSlotUi {
             }
             return;
         };
+
+        if self.tool == AnnotationTool::Eyedropper && (pressed || right_pressed) {
+            if let Some(sampled) = self.sample_color_at_pos(pos) {
+                let text_to_copy = if right_pressed {
+                    sampled.rgb.clone()
+                } else {
+                    sampled.hex.clone()
+                };
+                self.clear_selection();
+                let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+                let proxy_bg = proxy.clone();
+                std::thread::spawn(move || {
+                    let _ = core_clipboard::copy_text_to_clipboard(&text_to_copy);
+                    let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
+                        title: tr("Color Copied", "Đã sao chép mã màu").to_string(),
+                        body: format!("{} • {} • {}", sampled.hex, sampled.rgb, sampled.hsl),
+                    });
+                });
+            }
+            return;
+        }
 
         if pressed {
             let _ = proxy.send_event(AppUserEvent::SetActiveScreenshotSlot(self.slot_idx));
@@ -1333,7 +1640,7 @@ impl ScreenshotSlotUi {
                                     self.text_input_just_opened = true;
                                 }
                             }
-                            AnnotationTool::Select => {}
+                            AnnotationTool::Select | AnnotationTool::Eyedropper => {}
                         }
                         ctx.request_repaint();
                         return;
@@ -1632,6 +1939,911 @@ impl ScreenshotSlotUi {
                 );
             }
         }
+    }
+
+    fn sample_color_at_pos(&self, pos: Pos2) -> Option<core_display::SampledColor> {
+        if self.pixel_w == 0 || self.pixel_h == 0 || self.raw_rgba.is_empty() {
+            return None;
+        }
+        let sx = (self.pixel_w as f32 / self.logical_w.max(1.0)).max(0.01);
+        let sy = (self.pixel_h as f32 / self.logical_h.max(1.0)).max(0.01);
+        let px = ((pos.x * sx).floor() as isize).clamp(0, self.pixel_w as isize - 1) as usize;
+        let py = ((pos.y * sy).floor() as isize).clamp(0, self.pixel_h as isize - 1) as usize;
+        core_display::sample_rgba_pixel(&self.raw_rgba, self.pixel_w, self.pixel_h, px, py)
+    }
+
+    fn render_eyedropper_loupe(
+        &self,
+        painter: &egui::Painter,
+        screen_rect: Rect,
+        pointer_pos: Option<Pos2>,
+    ) {
+        let Some(pos) = pointer_pos else {
+            return;
+        };
+        let Some(sampled) = self.sample_color_at_pos(pos) else {
+            return;
+        };
+        let sx = (self.pixel_w as f32 / self.logical_w.max(1.0)).max(0.01);
+        let sy = (self.pixel_h as f32 / self.logical_h.max(1.0)).max(0.01);
+        let cpx = ((pos.x * sx).floor() as isize).clamp(0, self.pixel_w as isize - 1);
+        let cpy = ((pos.y * sy).floor() as isize).clamp(0, self.pixel_h as isize - 1);
+
+        let grid_n = 7isize;
+        let half = grid_n / 2;
+        let cell = 11.0_f32;
+        let grid_px = (grid_n as f32) * cell;
+        let box_w = 186.0_f32;
+        let box_h = grid_px + 66.0;
+        let ox = if pos.x + 22.0 + box_w <= screen_rect.right() {
+            pos.x + 22.0
+        } else {
+            (pos.x - 22.0 - box_w).max(screen_rect.left() + 8.0)
+        };
+        let oy = if pos.y + 22.0 + box_h <= screen_rect.bottom() {
+            pos.y + 22.0
+        } else {
+            (pos.y - 22.0 - box_h).max(screen_rect.top() + 8.0)
+        };
+        let card = Rect::from_min_size(egui::pos2(ox, oy), egui::vec2(box_w, box_h));
+        painter.rect_filled(
+            card,
+            Rounding::same(10.0),
+            Color32::from_rgba_unmultiplied(15, 23, 42, 240),
+        );
+        painter.rect_stroke(
+            card,
+            Rounding::same(10.0),
+            Stroke::new(1.2_f32, Color32::from_rgb(71, 85, 105)),
+        );
+
+        let grid_min = egui::pos2(card.center().x - grid_px * 0.5, card.top() + 10.0);
+        for dy in -half..=half {
+            for dx in -half..=half {
+                let px = (cpx + dx).clamp(0, self.pixel_w as isize - 1) as usize;
+                let py = (cpy + dy).clamp(0, self.pixel_h as isize - 1) as usize;
+                let idx = (py * self.pixel_w + px) * 4;
+                let col = if idx + 2 < self.raw_rgba.len() {
+                    Color32::from_rgb(
+                        self.raw_rgba[idx],
+                        self.raw_rgba[idx + 1],
+                        self.raw_rgba[idx + 2],
+                    )
+                } else {
+                    Color32::BLACK
+                };
+                let r = Rect::from_min_size(
+                    egui::pos2(
+                        grid_min.x + ((dx + half) as f32) * cell,
+                        grid_min.y + ((dy + half) as f32) * cell,
+                    ),
+                    egui::vec2(cell, cell),
+                );
+                painter.rect_filled(r, Rounding::ZERO, col);
+                if dx == 0 && dy == 0 {
+                    painter.rect_stroke(r, Rounding::ZERO, Stroke::new(1.8_f32, Color32::WHITE));
+                }
+            }
+        }
+
+        let info_y = grid_min.y + grid_px + 8.0;
+        let swatch = Rect::from_min_size(egui::pos2(card.left() + 12.0, info_y), egui::vec2(26.0, 26.0));
+        painter.rect_filled(
+            swatch,
+            Rounding::same(6.0),
+            Color32::from_rgb(sampled.r, sampled.g, sampled.b),
+        );
+        painter.rect_stroke(swatch, Rounding::same(6.0), Stroke::new(1.0_f32, Color32::WHITE));
+
+        painter.text(
+            egui::pos2(swatch.right() + 8.0, info_y + 1.0),
+            egui::Align2::LEFT_TOP,
+            &sampled.hex,
+            FontId::proportional(13.0),
+            Color32::WHITE,
+        );
+        painter.text(
+            egui::pos2(swatch.right() + 8.0, info_y + 16.0),
+            egui::Align2::LEFT_TOP,
+            &sampled.rgb,
+            FontId::proportional(10.5),
+            Color32::from_rgb(148, 163, 184),
+        );
+        painter.text(
+            egui::pos2(card.center().x, card.bottom() - 9.0),
+            egui::Align2::CENTER_BOTTOM,
+            tr("Click: HEX • Right-click: RGB • Esc", "Click: HEX • Phải: RGB • Esc"),
+            FontId::proportional(9.5),
+            Color32::from_rgb(148, 163, 184),
+        );
+    }
+
+    fn crop_raw_png(&self, sel: Rect) -> Option<Vec<u8>> {
+        if self.pixel_w == 0 || self.pixel_h == 0 || self.raw_rgba.is_empty() {
+            return None;
+        }
+        let sx = (self.pixel_w as f32 / self.logical_w.max(1.0)).max(0.01);
+        let sy = (self.pixel_h as f32 / self.logical_h.max(1.0)).max(0.01);
+        let x0 = ((sel.min.x * sx).round() as isize).clamp(0, self.pixel_w as isize - 1) as usize;
+        let y0 = ((sel.min.y * sy).round() as isize).clamp(0, self.pixel_h as isize - 1) as usize;
+        let x1 = ((sel.max.x * sx).round() as isize).clamp((x0 + 1) as isize, self.pixel_w as isize)
+            as usize;
+        let y1 = ((sel.max.y * sy).round() as isize).clamp((y0 + 1) as isize, self.pixel_h as isize)
+            as usize;
+        let cw = x1 - x0;
+        let ch = y1 - y0;
+        let mut cropped = vec![0u8; cw * ch * 4];
+        for row in 0..ch {
+            let src_off = ((y0 + row) * self.pixel_w + x0) * 4;
+            let dst_off = row * cw * 4;
+            cropped[dst_off..dst_off + cw * 4]
+                .copy_from_slice(&self.raw_rgba[src_off..src_off + cw * 4]);
+        }
+        encode_rgba8_to_png(cw, ch, &cropped)
+    }
+
+    fn run_ocr_and_finish(&mut self, proxy: &EventLoopProxy<AppUserEvent>) {
+        self.commit_active_text_input();
+        let Some(sel) = self.selection else {
+            let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+            return;
+        };
+        let png_bytes = self.crop_raw_png(sel);
+        self.clear_selection();
+        let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+
+        let proxy_bg = proxy.clone();
+        std::thread::spawn(move || {
+            let Some(bytes) = png_bytes else {
+                let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
+                    title: tr("OCR Failed", "Lỗi OCR").to_string(),
+                    body: tr("Failed to crop region.", "Không thể cắt vùng ảnh.").to_string(),
+                });
+                return;
+            };
+            match core_display::recognize_text_from_png(&bytes) {
+                Ok(text) => {
+                    let _ = core_clipboard::copy_text_to_clipboard(&text);
+                    let preview: String = text.replace('\n', " ").chars().take(70).collect();
+                    let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
+                        title: tr("OCR Copied to Clipboard", "Đã copy chữ OCR").to_string(),
+                        body: preview,
+                    });
+                }
+                Err(err) => {
+                    let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
+                        title: tr("OCR Result", "Kết quả OCR").to_string(),
+                        body: err,
+                    });
+                }
+            }
+        });
+    }
+
+    fn start_live_translate(&mut self, ctx: &egui::Context, target_lang: &str) {
+        self.commit_active_text_input();
+        let Some(sel) = self.selection else {
+            return;
+        };
+        let target = if target_lang.trim().is_empty() {
+            "vi".to_string()
+        } else {
+            target_lang.to_string()
+        };
+        let cache_key = (target.clone(), self.translate_merge_sentences);
+        if let Some(cached_res) = self
+            .translate_result_cache
+            .lock()
+            .unwrap()
+            .get(&cache_key)
+            .cloned()
+        {
+            self.translate_seq.fetch_add(1, Ordering::SeqCst);
+            self.translate_active = true;
+            self.translate_target_lang = target;
+            *self.translate_job.lock().unwrap() = Some(TranslateJobState::Ready(cached_res));
+            ctx.request_repaint();
+            return;
+        }
+        let my_seq = self.translate_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        let cached_opt = self.cached_ocr_blocks.lock().unwrap().clone();
+        let png_bytes_opt = if cached_opt.is_none() {
+            let b = self.crop_raw_png(sel);
+            if b.is_none() {
+                return;
+            }
+            b
+        } else {
+            None
+        };
+
+        self.translate_active = true;
+        self.translate_target_lang = target.clone();
+        *self.translate_job.lock().unwrap() = Some(TranslateJobState::Loading {
+            done: 0,
+            total: 0,
+            partial: None,
+        });
+
+        let slot = self.translate_job.clone();
+        let ocr_cache = self.cached_ocr_blocks.clone();
+        let result_cache = self.translate_result_cache.clone();
+        let seq_arc = self.translate_seq.clone();
+        let merge_sentences = self.translate_merge_sentences;
+        let ctx_bg = ctx.clone();
+        let proxy_bg = self.repaint_proxy.clone();
+        let wake_ui = move || {
+            ctx_bg.request_repaint();
+            if let Some(ref p) = proxy_bg {
+                let _ = p.send_event(AppUserEvent::RequestScreenshotRedraw);
+            }
+        };
+
+        std::thread::spawn(move || {
+            let blocks = if let Some(b) = cached_opt {
+                b
+            } else if let Some(png_bytes) = png_bytes_opt {
+                match core_display::recognize_text_blocks_from_png(&png_bytes) {
+                    Ok(b) => {
+                        if seq_arc.load(Ordering::SeqCst) == my_seq {
+                            *ocr_cache.lock().unwrap() = Some(b.clone());
+                        }
+                        b
+                    }
+                    Err(err) => {
+                        if seq_arc.load(Ordering::SeqCst) == my_seq {
+                            *slot.lock().unwrap() =
+                                Some(TranslateJobState::Failed(core_display::TranslationFailure::OcrFailed(err)));
+                            wake_ui();
+                        }
+                        return;
+                    }
+                }
+            } else {
+                return;
+            };
+
+            if seq_arc.load(Ordering::SeqCst) != my_seq {
+                return;
+            }
+
+            let res = core_display::translate_blocks_chunked(
+                blocks,
+                &target,
+                merge_sentences,
+                4,
+                || seq_arc.load(Ordering::SeqCst) != my_seq,
+                |partial, done, total| {
+                    if seq_arc.load(Ordering::SeqCst) == my_seq {
+                        *slot.lock().unwrap() = Some(TranslateJobState::Loading {
+                            done,
+                            total,
+                            partial: Some(partial),
+                        });
+                        wake_ui();
+                    }
+                },
+            );
+
+            if seq_arc.load(Ordering::SeqCst) != my_seq {
+                return;
+            }
+
+            match res {
+                Ok(final_res) => {
+                    result_cache
+                        .lock()
+                        .unwrap()
+                        .insert((target.clone(), merge_sentences), final_res.clone());
+                    *slot.lock().unwrap() = Some(TranslateJobState::Ready(final_res));
+                    wake_ui();
+                }
+                Err(core_display::TranslationFailure::RuntimeError(ref e)) if e == "cancelled" => {}
+                Err(err) => {
+                    *slot.lock().unwrap() = Some(TranslateJobState::Failed(err));
+                    wake_ui();
+                }
+            }
+        });
+    }
+
+    fn resolve_non_overlapping_rects(rects: &mut [Rect], screen_bottom: f32) {
+        let mut order: Vec<usize> = (0..rects.len()).collect();
+        order.sort_by(|&a, &b| {
+            rects[a]
+                .min
+                .y
+                .partial_cmp(&rects[b].min.y)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| {
+                    rects[a]
+                        .min
+                        .x
+                        .partial_cmp(&rects[b].min.x)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+
+        let mut placed: Vec<Rect> = Vec::with_capacity(order.len());
+        let gap = 2.0_f32;
+        for idx in order {
+            let mut r = rects[idx];
+            loop {
+                let mut bumped = false;
+                for prev in &placed {
+                    let h_overlap = r.min.x < prev.max.x - 1.0 && r.max.x > prev.min.x + 1.0;
+                    let v_overlap = r.min.y < prev.max.y + gap && r.max.y > prev.min.y;
+                    if h_overlap && v_overlap {
+                        let shift = (prev.max.y + gap) - r.min.y;
+                        if shift > 0.0 {
+                            r = r.translate(egui::vec2(0.0, shift));
+                            bumped = true;
+                        }
+                    }
+                }
+                if !bumped {
+                    break;
+                }
+            }
+            if r.max.y > screen_bottom - 4.0 && r.min.y > screen_bottom - 4.0 {
+                // Clamp extreme offscreen overflow cleanly at screen bottom while keeping stack order
+                let h = r.height();
+                r = Rect::from_min_size(
+                    egui::pos2(r.min.x, (screen_bottom - h - 4.0).max(4.0)),
+                    egui::vec2(r.width(), h),
+                );
+            }
+            rects[idx] = r;
+            placed.push(r);
+        }
+    }
+
+    fn paint_live_translate_blocks(
+        &self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        screen_rect: Rect,
+        sel: Rect,
+        res: &core_display::LiveTranslationResult,
+        pointer_pos: Option<Pos2>,
+    ) -> Vec<(usize, Rect)> {
+        let pad_x = 4.0_f32;
+        let pad_y = 2.0_f32;
+        let min_font = (8.0_f32 * self.translate_font_scale).clamp(7.0, 11.0);
+        let raw_items: Vec<(usize, &core_display::TranslatedBlock, f32, f32, f32, f32)> = res
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| {
+                let tr = b.translated.trim();
+                !tr.is_empty() && !(res.source_lang != res.target_lang && tr == b.original.trim())
+            })
+            .map(|(i, b)| {
+                let bx = sel.min.x + b.x * sel.width();
+                let by = sel.min.y + b.y * sel.height();
+                let bw = (b.w * sel.width()).max(36.0).min(sel.width() - 4.0);
+                let bh = (b.h * sel.height()).max(12.0);
+                (i, b, bx, by, bw, bh)
+            })
+            .collect();
+
+        let mut item_indices: Vec<usize> = Vec::with_capacity(raw_items.len());
+        let mut rects: Vec<Rect> = Vec::with_capacity(raw_items.len());
+        let mut galleys = Vec::with_capacity(raw_items.len());
+
+        for &(orig_idx, blk, bx, by, bw, bh) in &raw_items {
+            item_indices.push(orig_idx);
+            // Find horizontal limit before hitting a right-hand sibling block in the same vertical band
+            let mut right_limit = sel.max.x - 4.0;
+            for &(_, _, obx, oby, _, obh) in &raw_items {
+                let same_band = !(oby + obh < by || oby > by + bh);
+                if same_band && obx > bx + 8.0 {
+                    right_limit = right_limit.min(obx - 4.0);
+                }
+            }
+            let max_w = (right_limit - bx).max(bw).min(sel.width() - 4.0);
+
+            let mut font_sz = (13.5_f32.min((bh * 0.78).max(9.0)) * self.translate_font_scale)
+                .clamp(min_font, 18.0);
+            let mut wrap_w = (bw - pad_x * 2.0).max(28.0);
+            let mut best_galley = ctx.fonts(|f| {
+                f.layout(
+                    blk.translated.clone(),
+                    FontId::proportional(font_sz),
+                    Color32::WHITE,
+                    wrap_w,
+                )
+            });
+
+            // 1. Shrink font gradually until the translated block fits inside `bh`
+            while best_galley.size().y + pad_y * 2.0 > bh + 2.0 && font_sz > min_font + 0.1 {
+                font_sz = (font_sz - 0.75).max(min_font);
+                best_galley = ctx.fonts(|f| {
+                    f.layout(
+                        blk.translated.clone(),
+                        FontId::proportional(font_sz),
+                        Color32::WHITE,
+                        wrap_w,
+                    )
+                });
+            }
+
+            // 2. If still taller than `bh` at min font, widen wrap width into available whitespace up to `max_w`
+            if best_galley.size().y + pad_y * 2.0 > bh + 2.0 && max_w > bw + 6.0 {
+                wrap_w = (max_w - pad_x * 2.0).max(wrap_w);
+                best_galley = ctx.fonts(|f| {
+                    f.layout(
+                        blk.translated.clone(),
+                        FontId::proportional(font_sz),
+                        Color32::WHITE,
+                        wrap_w,
+                    )
+                });
+            }
+
+            let box_w = (best_galley.size().x + pad_x * 2.0)
+                .max(bw.min(max_w))
+                .min(max_w);
+            let box_h = (best_galley.size().y + pad_y * 2.0).max(bh);
+            let px = bx
+                .min((sel.max.x - box_w - 2.0).max(sel.min.x + 2.0))
+                .max(sel.min.x + 2.0);
+            rects.push(Rect::from_min_size(
+                egui::pos2(px, by),
+                egui::vec2(box_w, box_h),
+            ));
+            galleys.push(best_galley);
+        }
+
+        Self::resolve_non_overlapping_rects(&mut rects, screen_rect.bottom());
+
+        let clip_rect = sel.union(Rect::from_min_max(
+            sel.min,
+            egui::pos2(
+                sel.max.x,
+                rects
+                    .iter()
+                    .map(|r| r.max.y + 4.0)
+                    .fold(sel.max.y, f32::max)
+                    .min(screen_rect.bottom()),
+            ),
+        ));
+        let clip_painter = painter.with_clip_rect(clip_rect);
+        let mut hit_rects: Vec<(usize, Rect)> = Vec::with_capacity(rects.len());
+        for ((orig_idx, rect), galley) in item_indices
+            .into_iter()
+            .zip(rects.into_iter())
+            .zip(galleys.into_iter())
+        {
+            let is_hidden = self.translate_hidden_blocks.contains(&orig_idx);
+            let is_hovered = pointer_pos.is_some_and(|p| rect.contains(p));
+            if is_hidden {
+                if is_hovered {
+                    clip_painter.rect_filled(
+                        rect,
+                        Rounding::same(4.0),
+                        Color32::from_rgba_unmultiplied(59, 130, 246, 28),
+                    );
+                }
+                clip_painter.rect_stroke(
+                    rect,
+                    Rounding::same(4.0),
+                    Stroke::new(
+                        if is_hovered { 1.3_f32 } else { 1.0_f32 },
+                        if is_hovered {
+                            Color32::from_rgba_unmultiplied(96, 165, 250, 225)
+                        } else {
+                            Color32::from_rgba_unmultiplied(59, 130, 246, 115)
+                        },
+                    ),
+                );
+            } else {
+                clip_painter.rect_filled(
+                    rect,
+                    Rounding::same(4.0),
+                    Color32::from_rgba_unmultiplied(15, 23, 42, 236),
+                );
+                clip_painter.rect_stroke(
+                    rect,
+                    Rounding::same(4.0),
+                    Stroke::new(
+                        if is_hovered { 1.3_f32 } else { 0.8_f32 },
+                        if is_hovered {
+                            Color32::from_rgba_unmultiplied(96, 165, 250, 245)
+                        } else {
+                            Color32::from_rgba_unmultiplied(59, 130, 246, 175)
+                        },
+                    ),
+                );
+                clip_painter.galley(
+                    egui::pos2(rect.min.x + pad_x, rect.min.y + pad_y),
+                    galley,
+                    Color32::WHITE,
+                );
+            }
+            hit_rects.push((orig_idx, rect));
+        }
+        hit_rects
+    }
+
+    fn render_live_translate_foreground_area(
+        &mut self,
+        ctx: &egui::Context,
+        screen_rect: Rect,
+        sel: Rect,
+        proxy: &EventLoopProxy<AppUserEvent>,
+    ) -> (Option<Rect>, bool) {
+        let job_snap = self.translate_job.lock().unwrap().clone();
+        let Some(state) = job_snap else {
+            return (None, false);
+        };
+
+        // Place card above selection top-right (never collides with dim pill top-left or bottom toolbar)
+        let card_w = (if matches!(state, TranslateJobState::Loading { .. }) && self.translate_overlay_mode {
+            280.0_f32
+        } else {
+            520.0_f32
+        })
+        .min((screen_rect.width() - 24.0).max(220.0));
+
+        let px = (sel.right().min(screen_rect.right() - 12.0) - card_w).max(screen_rect.left() + 12.0);
+        let py = if sel.top() >= 84.0 {
+            (sel.top() - 78.0).max(screen_rect.top() + 8.0)
+        } else if !self.translate_overlay_mode {
+            (sel.top() + 34.0).min((screen_rect.bottom() - 220.0).max(screen_rect.top() + 8.0))
+        } else {
+            (sel.top() + 32.0).min((screen_rect.bottom() - 96.0).max(screen_rect.top() + 8.0))
+        };
+
+        let mut interacted = false;
+        let mut switch_target: Option<String> = None;
+        let mut copy_text: Option<String> = None;
+        let mut open_lang_settings = false;
+        let mut open_addon_settings = false;
+        let mut disable_feature = false;
+        let mut close_translate = false;
+        let mut toggle_mode = false;
+        let mut toggle_merge_sentences = false;
+        let mut show_all_lines = false;
+        let mut font_delta = 0.0_f32;
+
+        let area_resp = egui::Area::new(egui::Id::new(("screenshot_translate_bar", self.slot_idx)))
+            .fixed_pos(egui::pos2(px, py))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let p = palette();
+                egui::Frame::none()
+                    .fill(Color32::from_rgba_unmultiplied(15, 23, 42, 245))
+                    .stroke(Stroke::new(1.2_f32, Color32::from_rgb(59, 130, 246)))
+                    .rounding(Rounding::same(10.0))
+                    .inner_margin(Margin::symmetric(10.0, 7.0))
+                    .show(ui, |ui| {
+                        ui.set_max_width(card_w - 20.0);
+                        match &state {
+                            TranslateJobState::Loading { done, total, partial } => {
+                                ui.horizontal(|ui| {
+                                    let status = if *total > 0 {
+                                        if crate::i18n::is_vi() {
+                                            format!("🌐 Đang dịch... ({}/{} dòng)", done, total)
+                                        } else {
+                                            format!("🌐 Translating... ({}/{})", done, total)
+                                        }
+                                    } else {
+                                        tr(
+                                            "🌐 Recognizing text...",
+                                            "🌐 Đang nhận diện chữ...",
+                                        )
+                                        .to_string()
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(status)
+                                            .size(12.0)
+                                            .strong()
+                                            .color(Color32::WHITE),
+                                    );
+                                    let x_btn = danger_button(ui, "✕");
+                                    if x_btn.hovered() || x_btn.clicked() {
+                                        interacted = true;
+                                    }
+                                    if x_btn.clicked() {
+                                        close_translate = true;
+                                    }
+                                });
+                                if !self.translate_overlay_mode {
+                                    if let Some(res) = partial {
+                                        if !res.full_translated.trim().is_empty() {
+                                            ui.add_space(6.0);
+                                            egui::ScrollArea::vertical()
+                                                .max_height(210.0)
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(&res.full_translated)
+                                                            .size(13.0)
+                                                            .color(Color32::WHITE),
+                                                    );
+                                                });
+                                        }
+                                    }
+                                }
+                            }
+                            TranslateJobState::Ready(res) => {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "🌐 {} → {}",
+                                            res.source_lang.to_ascii_uppercase(),
+                                            res.target_lang.to_ascii_uppercase()
+                                        ))
+                                        .size(11.5)
+                                        .strong()
+                                        .color(Color32::from_rgb(96, 165, 250)),
+                                    );
+                                    for (code, lbl) in [("vi", "VI"), ("en", "EN"), ("ja", "JA")] {
+                                        let active_lang = self.translate_target_lang == code;
+                                        let btn = if active_lang {
+                                            primary_button(ui, lbl)
+                                        } else {
+                                            secondary_button(ui, lbl)
+                                        };
+                                        if btn.hovered() || btn.clicked() {
+                                            interacted = true;
+                                        }
+                                        if btn.clicked() && !active_lang {
+                                            switch_target = Some(code.to_string());
+                                        }
+                                    }
+                                    let merge_lbl = tr("¶ Merge", "¶ Gộp câu");
+                                    let merge_btn = if self.translate_merge_sentences {
+                                        primary_button(ui, merge_lbl)
+                                    } else {
+                                        secondary_button(ui, merge_lbl)
+                                    }
+                                    .on_hover_text(tr(
+                                        "Merge wrapped lines into full sentences for better paragraph accuracy",
+                                        "Gộp các dòng bị ngắt câu thành câu hoàn chỉnh khi dịch đoạn dài",
+                                    ));
+                                    if merge_btn.hovered() || merge_btn.clicked() {
+                                        interacted = true;
+                                    }
+                                    if merge_btn.clicked() {
+                                        toggle_merge_sentences = true;
+                                    }
+                                    if self.translate_overlay_mode {
+                                        let minus_btn = secondary_button(ui, "A-").on_hover_text(tr(
+                                            "Decrease in-place font size",
+                                            "Thu nhỏ cỡ chữ dịch tại chỗ",
+                                        ));
+                                        if minus_btn.hovered() || minus_btn.clicked() {
+                                            interacted = true;
+                                        }
+                                        if minus_btn.clicked() {
+                                            font_delta = -0.1_f32;
+                                        }
+                                        let plus_btn = secondary_button(ui, "A+").on_hover_text(tr(
+                                            "Increase in-place font size",
+                                            "Tăng cỡ chữ dịch tại chỗ",
+                                        ));
+                                        if plus_btn.hovered() || plus_btn.clicked() {
+                                            interacted = true;
+                                        }
+                                        if plus_btn.clicked() {
+                                            font_delta = 0.1_f32;
+                                        }
+                                        if !self.translate_hidden_blocks.is_empty() {
+                                            let show_btn =
+                                                secondary_button(ui, tr("👁 Show all", "👁 Hiện tất cả"))
+                                                    .on_hover_text(tr(
+                                                        "Restore all toggled-off translated lines",
+                                                        "Hiện lại tất cả các dòng dịch đang ẩn",
+                                                    ));
+                                            if show_btn.hovered() || show_btn.clicked() {
+                                                interacted = true;
+                                            }
+                                            if show_btn.clicked() {
+                                                show_all_lines = true;
+                                            }
+                                        }
+                                    }
+                                    let mode_lbl = if self.translate_overlay_mode {
+                                        tr("📄 Panel", "📄 Khung chữ")
+                                    } else {
+                                        tr("📌 In-place", "📌 Tại chỗ")
+                                    };
+                                    let mode_btn = secondary_button(ui, mode_lbl);
+                                    if mode_btn.hovered() || mode_btn.clicked() {
+                                        interacted = true;
+                                    }
+                                    if mode_btn.clicked() {
+                                        toggle_mode = true;
+                                    }
+                                    let cp_btn = secondary_button(ui, tr("📋 Copy", "📋 Copy"));
+                                    if cp_btn.hovered() || cp_btn.clicked() {
+                                        interacted = true;
+                                    }
+                                    if cp_btn.clicked() {
+                                        copy_text = Some(res.full_translated.clone());
+                                    }
+                                    let x_btn = danger_button(ui, "✕");
+                                    if x_btn.hovered() || x_btn.clicked() {
+                                        interacted = true;
+                                    }
+                                    if x_btn.clicked() {
+                                        close_translate = true;
+                                    }
+                                });
+                                if !self.translate_overlay_mode {
+                                    ui.add_space(6.0);
+                                    egui::ScrollArea::vertical()
+                                        .max_height(210.0)
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                egui::RichText::new(&res.full_translated)
+                                                    .size(13.0)
+                                                    .color(Color32::WHITE),
+                                            );
+                                            if !res.full_original.is_empty()
+                                                && res.full_original != res.full_translated
+                                            {
+                                                ui.add_space(5.0);
+                                                ui.label(
+                                                    egui::RichText::new(&res.full_original)
+                                                        .size(11.0)
+                                                        .color(Color32::from_rgb(148, 163, 184)),
+                                                );
+                                            }
+                                        });
+                                }
+                            }
+                            TranslateJobState::Failed(err) => {
+                                let msg = match err {
+                                    core_display::TranslationFailure::NeedsAppleLanguagePack {
+                                        source_lang,
+                                        target_lang,
+                                    } => format!(
+                                        "{} ({} → {})",
+                                        tr(
+                                            "Apple offline language pack not downloaded yet",
+                                            "Chưa tải gói ngôn ngữ offline của macOS",
+                                        ),
+                                        source_lang.to_ascii_uppercase(),
+                                        target_lang.to_ascii_uppercase()
+                                    ),
+                                    core_display::TranslationFailure::UnsupportedMacOs {
+                                        macos_major,
+                                        detail,
+                                    } => format!(
+                                        "{} (macOS {}): {}",
+                                        tr(
+                                            "Requires macOS 26+ or optional offline add-on",
+                                            "Cần macOS 26+ hoặc tải thêm gói dịch offline",
+                                        ),
+                                        macos_major,
+                                        detail
+                                    ),
+                                    core_display::TranslationFailure::OcrFailed(e)
+                                    | core_display::TranslationFailure::RuntimeError(e) => e.clone(),
+                                };
+                                ui.label(
+                                    egui::RichText::new(msg)
+                                        .size(11.5)
+                                        .color(p.warning),
+                                );
+                                ui.add_space(4.0);
+                                ui.horizontal_wrapped(|ui| {
+                                    if matches!(
+                                        err,
+                                        core_display::TranslationFailure::NeedsAppleLanguagePack { .. }
+                                    ) {
+                                        let b = primary_button(
+                                            ui,
+                                            tr("Language Settings", "Mở Cài đặt Ngôn ngữ"),
+                                        );
+                                        if b.hovered() || b.clicked() {
+                                            interacted = true;
+                                        }
+                                        if b.clicked() {
+                                            open_lang_settings = true;
+                                        }
+                                    } else if matches!(
+                                        err,
+                                        core_display::TranslationFailure::UnsupportedMacOs { .. }
+                                    ) {
+                                        let b = primary_button(
+                                            ui,
+                                            tr("Open Add-on Settings", "Tải thêm gói Offline"),
+                                        );
+                                        if b.hovered() || b.clicked() {
+                                            interacted = true;
+                                        }
+                                        if b.clicked() {
+                                            open_addon_settings = true;
+                                        }
+                                    }
+                                    let skip_b = secondary_button(
+                                        ui,
+                                        tr("Skip Feature", "Bỏ qua tính năng"),
+                                    );
+                                    if skip_b.hovered() || skip_b.clicked() {
+                                        interacted = true;
+                                    }
+                                    if skip_b.clicked() {
+                                        disable_feature = true;
+                                    }
+                                    let x_b = danger_button(ui, "✕");
+                                    if x_b.hovered() || x_b.clicked() {
+                                        interacted = true;
+                                    }
+                                    if x_b.clicked() {
+                                        close_translate = true;
+                                    }
+                                });
+                            }
+                        }
+                    });
+            });
+
+        let actual_rect = area_resp.response.rect;
+        if area_resp.response.hovered() || area_resp.response.contains_pointer() {
+            interacted = true;
+        }
+
+        if toggle_mode {
+            self.translate_overlay_mode = !self.translate_overlay_mode;
+            ctx.request_repaint();
+        }
+        if toggle_merge_sentences {
+            self.translate_merge_sentences = !self.translate_merge_sentences;
+            self.translate_hidden_blocks.clear();
+            let tgt = self.translate_target_lang.clone();
+            self.start_live_translate(ctx, &tgt);
+        }
+        if show_all_lines {
+            self.translate_hidden_blocks.clear();
+            ctx.request_repaint();
+        }
+        if font_delta.abs() > 0.01 {
+            self.translate_font_scale = (self.translate_font_scale + font_delta).clamp(0.65, 1.35);
+            ctx.request_repaint();
+        }
+        if let Some(new_tgt) = switch_target {
+            let mut cfg = core_input::get_input_config();
+            cfg.live_translate_target_lang = new_tgt.clone();
+            let _ = core_input::update_input_config(cfg);
+            self.start_live_translate(ctx, &new_tgt);
+        }
+        if let Some(txt) = copy_text {
+            let preview: String = txt.replace('\n', " ").chars().take(70).collect();
+            let proxy_bg = proxy.clone();
+            std::thread::spawn(move || {
+                let _ = core_clipboard::copy_text_to_clipboard(&txt);
+                let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
+                    title: tr("Translation Copied", "Đã copy bản dịch").to_string(),
+                    body: preview,
+                });
+            });
+        }
+        if open_lang_settings {
+            core_display::open_macos_translation_language_settings();
+            let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+        }
+        if open_addon_settings {
+            let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+            let _ = proxy.send_event(AppUserEvent::OpenDashboardTab("settings".to_string()));
+        }
+        if disable_feature {
+            let mut cfg = core_input::get_input_config();
+            cfg.live_translate_enabled = false;
+            let _ = core_input::update_input_config(cfg);
+            self.clear_translate_state();
+            ctx.request_repaint();
+        }
+        if close_translate {
+            self.hide_translate_overlay();
+            ctx.request_repaint();
+        }
+
+        (Some(actual_rect), interacted)
     }
 
     fn export_and_finish(
@@ -1962,6 +3174,7 @@ mod tests {
             rgba,
             false,
             false,
+            false,
         );
         slot.selection = Some(Rect::from_min_max(
             egui::pos2(20.0, 20.0),
@@ -2025,6 +3238,7 @@ mod tests {
             pixel_w,
             pixel_h,
             rgba,
+            false,
             false,
             false,
         );
@@ -2217,5 +3431,104 @@ mod tests {
         assert!(slot.annotations.is_empty());
         assert!(slot.text_input_pos.is_none());
         assert!(slot.editing_text_idx.is_none());
+    }
+
+    #[test]
+    fn test_live_translate_rects_never_overlap_when_stacked() {
+        let mut rects = vec![
+            Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(260.0, 26.0)),
+            Rect::from_min_size(egui::pos2(20.0, 38.0), egui::vec2(260.0, 26.0)),
+            Rect::from_min_size(egui::pos2(20.0, 56.0), egui::vec2(260.0, 28.0)),
+            Rect::from_min_size(egui::pos2(20.0, 74.0), egui::vec2(260.0, 24.0)),
+        ];
+        ScreenshotSlotUi::resolve_non_overlapping_rects(&mut rects, 900.0);
+        for pair in rects.windows(2) {
+            assert!(
+                pair[1].min.y >= pair[0].max.y + 1.5,
+                "Expected block {:?} to sit cleanly below {:?} without overlap",
+                pair[1],
+                pair[0]
+            );
+        }
+    }
+
+    #[test]
+    fn test_live_translate_session_cache_and_block_toggle() {
+        let mut slot = ScreenshotSlotUi::new(0);
+        slot.selection = Some(Rect::from_min_size(
+            egui::pos2(10.0, 10.0),
+            egui::vec2(400.0, 200.0),
+        ));
+        let cached_res = core_display::LiveTranslationResult {
+            source_lang: "en".to_string(),
+            target_lang: "vi".to_string(),
+            engine: "apple_translation".to_string(),
+            blocks: vec![
+                core_display::TranslatedBlock {
+                    original: "Hello".to_string(),
+                    translated: "Xin chào".to_string(),
+                    x: 0.05,
+                    y: 0.1,
+                    w: 0.4,
+                    h: 0.1,
+                },
+                core_display::TranslatedBlock {
+                    original: "Settings".to_string(),
+                    translated: "Cài đặt".to_string(),
+                    x: 0.05,
+                    y: 0.3,
+                    w: 0.4,
+                    h: 0.1,
+                },
+            ],
+            full_original: "Hello\nSettings".to_string(),
+            full_translated: "Xin chào\nCài đặt".to_string(),
+        };
+        *slot.cached_ocr_blocks.lock().unwrap() = Some(vec![core_display::OcrTextBlock {
+            text: "Hello".to_string(),
+            x: 0.05,
+            y: 0.1,
+            w: 0.4,
+            h: 0.1,
+        }]);
+        slot.translate_result_cache
+            .lock()
+            .unwrap()
+            .insert(("vi".to_string(), false), cached_res);
+        slot.translate_active = true;
+        slot.translate_hidden_blocks.insert(1);
+        slot.last_translate_block_rects
+            .push((1, Rect::from_min_size(egui::pos2(30.0, 70.0), egui::vec2(160.0, 20.0))));
+
+        // Hit-testing finds hidden block while overlay is visible
+        assert_eq!(
+            slot.hit_test_translate_block(egui::pos2(50.0, 80.0)),
+            Some(1)
+        );
+
+        // Hiding preserves cached translation, OCR blocks, and per-line hidden toggle
+        slot.hide_translate_overlay();
+        assert!(!slot.translate_active);
+        assert!(slot.last_translate_block_rects.is_empty());
+        assert_eq!(slot.translate_result_cache.lock().unwrap().len(), 1);
+        assert!(slot.cached_ocr_blocks.lock().unwrap().is_some());
+        assert!(slot.translate_hidden_blocks.contains(&1));
+
+        // Re-opening translation in same capture session hits cache in 0ms without background thread
+        let ctx = egui::Context::default();
+        slot.start_live_translate(&ctx, "vi");
+        assert!(slot.translate_active);
+        assert!(matches!(
+            *slot.translate_job.lock().unwrap(),
+            Some(TranslateJobState::Ready(ref r)) if r.full_translated == "Xin chào\nCài đặt"
+        ));
+        assert!(slot.translate_hidden_blocks.contains(&1));
+
+        // Changing/clearing selection wipes all caches and per-line toggles
+        slot.clear_translate_state();
+        assert!(!slot.translate_active);
+        assert!(slot.translate_result_cache.lock().unwrap().is_empty());
+        assert!(slot.cached_ocr_blocks.lock().unwrap().is_none());
+        assert!(slot.translate_hidden_blocks.is_empty());
     }
 }

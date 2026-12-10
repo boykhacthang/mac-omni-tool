@@ -2,15 +2,20 @@
 
 use crate::codec::{base64_encode, now_unix_ms};
 use crate::ffi::*;
-use crate::models::{ClipboardItem, ClipboardPageResult, ClipboardStats, MAX_CLIPBOARD_ITEMS};
+use crate::models::{
+    default_clipboard_excluded_apps, ClipboardItem, ClipboardPageResult, ClipboardSettings,
+    ClipboardStats, MAX_CLIPBOARD_ITEMS,
+};
 use std::ffi::{c_char, c_int, CStr, CString};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static CLIPBOARD_ENABLED: AtomicBool = AtomicBool::new(true);
 static DB_CONN: OnceLock<Mutex<usize>> = OnceLock::new();
+static CLIP_SETTINGS: OnceLock<Mutex<ClipboardSettings>> = OnceLock::new();
+static RECORD_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn is_clipboard_enabled() -> bool {
     CLIPBOARD_ENABLED.load(Ordering::Relaxed)
@@ -43,6 +48,124 @@ pub fn db_path() -> PathBuf {
 
 pub fn images_dir() -> PathBuf {
     app_data_dir().join("clipboard_images")
+}
+
+fn settings_path() -> PathBuf {
+    app_data_dir().join("clipboard_settings.json")
+}
+
+fn settings_mutex() -> &'static Mutex<ClipboardSettings> {
+    CLIP_SETTINGS.get_or_init(|| {
+        let path = settings_path();
+        let loaded = fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<ClipboardSettings>(&s).ok())
+            .unwrap_or_default();
+        if !path.exists() {
+            if let Ok(json) = serde_json::to_string_pretty(&loaded) {
+                let _ = fs::write(&path, json);
+            }
+        }
+        Mutex::new(loaded)
+    })
+}
+
+pub fn get_clipboard_settings() -> ClipboardSettings {
+    settings_mutex().lock().unwrap().clone()
+}
+
+pub fn update_clipboard_settings(mut settings: ClipboardSettings) -> ClipboardSettings {
+    let mut cleaned = Vec::new();
+    for b in settings.excluded_apps {
+        let t = b.trim().to_string();
+        if !t.is_empty() && !cleaned.iter().any(|e: &String| e.eq_ignore_ascii_case(&t)) {
+            cleaned.push(t);
+        }
+    }
+    settings.excluded_apps = cleaned;
+    {
+        let mut guard = settings_mutex().lock().unwrap();
+        *guard = settings.clone();
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&settings) {
+        let _ = fs::write(settings_path(), json);
+    }
+    let _ = prune_expired_clipboard_items();
+    settings
+}
+
+pub fn reset_clipboard_excluded_apps() -> ClipboardSettings {
+    let mut cur = get_clipboard_settings();
+    cur.excluded_apps = default_clipboard_excluded_apps();
+    update_clipboard_settings(cur)
+}
+
+pub fn is_app_excluded_from_clipboard(bundle_id: &str) -> bool {
+    let target = bundle_id.trim();
+    if target.is_empty() {
+        return false;
+    }
+    let guard = settings_mutex().lock().unwrap();
+    guard
+        .excluded_apps
+        .iter()
+        .any(|b| b.eq_ignore_ascii_case(target))
+}
+
+pub fn prune_expired_clipboard_items_before(cutoff_ms: i64) -> usize {
+    let mut conn_guard = db_conn_mutex().lock().unwrap();
+    let mut deleted = 0usize;
+    unsafe {
+        let Some(db) = get_or_open_db(&mut conn_guard) else {
+            return 0;
+        };
+        if let Ok(sel_sql) = CString::new(format!(
+            "SELECT id, image_path FROM clipboard_items WHERE is_pinned = 0 AND created_at < {};",
+            cutoff_ms
+        )) {
+            let mut stmt: *mut Sqlite3Stmt = std::ptr::null_mut();
+            let mut ids = Vec::new();
+            if sqlite3_prepare_v2(db, sel_sql.as_ptr(), -1, &mut stmt, std::ptr::null_mut())
+                == SQLITE_OK
+            {
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    let old_id = sqlite3_column_int64(stmt, 0);
+                    let old_img = col_string(stmt, 1);
+                    if !old_img.is_empty() {
+                        let _ = fs::remove_file(&old_img);
+                    }
+                    ids.push(old_id);
+                }
+                sqlite3_finalize(stmt);
+            }
+            for old_id in ids {
+                if let Ok(del_sql) =
+                    CString::new(format!("DELETE FROM clipboard_items WHERE id = {};", old_id))
+                {
+                    if sqlite3_exec(
+                        db,
+                        del_sql.as_ptr(),
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        std::ptr::null_mut(),
+                    ) == SQLITE_OK
+                    {
+                        deleted += 1;
+                    }
+                }
+            }
+        }
+    }
+    deleted
+}
+
+pub fn prune_expired_clipboard_items() -> usize {
+    let retention_days = get_clipboard_settings().retention_days;
+    if retention_days == 0 {
+        return 0;
+    }
+    let cutoff_ms = now_unix_ms() - (retention_days as i64) * 86_400_000;
+    prune_expired_clipboard_items_before(cutoff_ms)
 }
 
 unsafe fn get_or_open_db(conn_slot: &mut usize) -> Option<*mut Sqlite3> {
@@ -199,6 +322,11 @@ pub fn record_clipboard_entry(
                 );
             }
         }
+    }
+
+    let seq = RECORD_SEQ.fetch_add(1, Ordering::Relaxed);
+    if seq % 50 == 0 {
+        let _ = prune_expired_clipboard_items();
     }
 }
 

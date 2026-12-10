@@ -1,13 +1,10 @@
+mod config_io;
 mod events;
 mod gpu_ui;
 mod i18n;
 mod macos_window;
 mod menubar;
-#[allow(dead_code)]
-mod rpc;
 mod single_instance;
-#[allow(dead_code)]
-mod ui_assets;
 mod updater;
 
 use crate::events::{screenshot_session, AppUserEvent, ScreenshotSlotData, MAX_SCREENSHOT_SLOTS};
@@ -20,13 +17,14 @@ use crate::gpu_ui::{
 use crate::i18n::{init_ui_prefs, set_lang, set_theme, tr};
 use crate::macos_window::{
     disable_macos_window_restoration, enable_overlay_accepts_first_mouse,
-    focus_and_elevate_macos_window, get_display_menubar_offset_y, hide_floating_overlay_window,
-    hide_main_nswindow_and_unhide_app, order_nswindow_back, park_overlay_window_offscreen,
-    place_floating_window_rect, place_main_window_center_75_full_height, place_overlay_on_display,
+    focus_and_elevate_macos_window, get_display_menubar_offset_y, hide_edge_snap_preview_window,
+    hide_floating_overlay_window, hide_main_nswindow_and_unhide_app, order_nswindow_back,
+    park_overlay_window_offscreen, place_floating_window_rect,
+    place_main_window_center_75_full_height, place_overlay_on_display,
     prepare_screenshot_window_hidden, reassert_overlay_key_focus, release_process_heap_memory,
     restore_main_nswindow_visible, restore_previous_frontmost_app, reveal_screenshot_window,
     set_macos_dock_icon_visible, set_nswindow_non_restorable, set_nswindow_rounded_transparent,
-    show_floating_overlay_window, snap_nswindow_directly,
+    show_edge_snap_preview_window, show_floating_overlay_window, snap_nswindow_directly,
 };
 use crate::menubar::{
     init_native_macos_menubar_item, set_outside_click_monitor_active, setup_macos_application_menu,
@@ -806,6 +804,10 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                 }
             }
             AppUserEvent::QuitApp => {
+                unsafe {
+                    hide_edge_snap_preview_window();
+                }
+                core_display::stop_keep_awake();
                 event_loop.exit();
             }
             AppUserEvent::ToggleClipboardDrawer => {
@@ -1043,6 +1045,7 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                                     bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
                                         seq,
                                         fullscreen_picker_mode: true,
+                                        start_in_eyedropper: false,
                                     });
                             }
                             Err(_) => {
@@ -1120,6 +1123,7 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                             let _ = bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
                                 seq,
                                 fullscreen_picker_mode: false,
+                                start_in_eyedropper: false,
                             });
                         }
                         Err(_) => {
@@ -1132,9 +1136,111 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                     }
                 });
             }
+            AppUserEvent::TriggerColorPicker => {
+                {
+                    let mut sess = screenshot_session().lock().unwrap();
+                    if sess.capturing || sess.revealed {
+                        return;
+                    }
+                    sess.capturing = true;
+                }
+                self.hide_mini_popover();
+                self.hide_clipboard_drawer();
+                self.hide_alttab_overlay();
+
+                let prev_pid = core_window::frontmost_application_pid();
+                let mouse_disp = core_display::get_display_at_mouse_cursor();
+                let bg_proxy = self.proxy.clone();
+
+                std::thread::spawn(move || {
+                    match core_display::capture_all_displays_rgba8() {
+                        Ok(captured_list) => {
+                            let seq = {
+                                let mut sess = screenshot_session().lock().unwrap();
+                                sess.capturing = false;
+                                sess.capture_seq += 1;
+                                let mut found_target = 0usize;
+                                sess.slots = captured_list
+                                    .into_iter()
+                                    .take(MAX_SCREENSHOT_SLOTS)
+                                    .enumerate()
+                                    .map(|(idx, cap)| {
+                                        if cap.display.id == mouse_disp.id {
+                                            found_target = idx;
+                                        }
+                                        ScreenshotSlotData {
+                                            display_id: cap.display.id,
+                                            display_name: cap.display.name,
+                                            png_bytes: Vec::new(),
+                                            pixel_w: cap.pixel_w,
+                                            pixel_h: cap.pixel_h,
+                                            raw_rgba: cap.rgba,
+                                            x: cap.display.x,
+                                            y: cap.display.y,
+                                            width: cap.display.width,
+                                            height: cap.display.height,
+                                            preselect_fullscreen: false,
+                                        }
+                                    })
+                                    .collect();
+                                let count = sess.slots.len();
+                                sess.expected_slots = count;
+                                sess.ready_slots = vec![true; count];
+                                sess.revealed = false;
+                                sess.target_slot = found_target;
+                                sess.active_slot = Some(found_target);
+                                sess.prev_frontmost_pid = prev_pid;
+                                sess.start_in_eyedropper = true;
+                                sess.capture_seq
+                            };
+                            let _ = bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
+                                seq,
+                                fullscreen_picker_mode: false,
+                                start_in_eyedropper: true,
+                            });
+                        }
+                        Err(_) => {
+                            {
+                                let mut sess = screenshot_session().lock().unwrap();
+                                sess.capturing = false;
+                            }
+                            let _ = bg_proxy.send_event(AppUserEvent::ScreenshotCaptureFailed);
+                        }
+                    }
+                });
+            }
+            AppUserEvent::NotifyUser { title, body } => {
+                let msg = if body.is_empty() {
+                    title.clone()
+                } else {
+                    format!("{}: {}", title, body)
+                };
+                self.dashboard_ui.show_toast(msg);
+                let main_vis = self
+                    .main_surface
+                    .as_ref()
+                    .and_then(|s| s.window.is_visible())
+                    .unwrap_or(false);
+                if main_vis {
+                    if let Some(main) = &self.main_surface {
+                        main.window.request_redraw();
+                    }
+                } else {
+                    let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+                    let script = format!(
+                        "display notification \"{}\" with title \"{}\"",
+                        esc(&body),
+                        esc(&title)
+                    );
+                    let _ = std::process::Command::new("osascript")
+                        .args(["-e", &script])
+                        .spawn();
+                }
+            }
             AppUserEvent::PresentScreenshotSession {
                 seq,
                 fullscreen_picker_mode,
+                start_in_eyedropper,
             } => {
                 let (slot_data, target_slot) = {
                     let mut sess = screenshot_session().lock().unwrap();
@@ -1172,6 +1278,7 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                             s.raw_rgba,
                             s.preselect_fullscreen,
                             fullscreen_picker_mode,
+                            start_in_eyedropper,
                         );
                     }
                     if let Some(surf) = self.screenshot_surfaces.get_mut(slot_idx) {
@@ -1286,6 +1393,13 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
             AppUserEvent::HideScreenshotOverlay => {
                 self.hide_screenshot_overlays();
             }
+            AppUserEvent::RequestScreenshotRedraw => {
+                for s in &self.screenshot_surfaces {
+                    if s.window.is_visible().unwrap_or(false) {
+                        s.window.request_redraw();
+                    }
+                }
+            }
             AppUserEvent::SnapOwnMainWindow(layout) => {
                 if let Some(main) = &self.main_surface {
                     if core_input::get_input_config().window_snapping_enabled
@@ -1298,7 +1412,20 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                     }
                 }
             }
+            AppUserEvent::ShowEdgeSnapPreview { x, y, w, h, layout } => {
+                unsafe {
+                    show_edge_snap_preview_window(x as f64, y as f64, w as f64, h as f64, &layout);
+                }
+            }
+            AppUserEvent::HideEdgeSnapPreview => {
+                unsafe {
+                    hide_edge_snap_preview_window();
+                }
+            }
             AppUserEvent::HideAllOverlays => {
+                unsafe {
+                    hide_edge_snap_preview_window();
+                }
                 // If a screenshot slot has an active text-annotation popover, Esc cancels only that text input first.
                 let mut cancelled_text_input = false;
                 for (idx, slot) in self.screenshot_ui.slots.iter_mut().enumerate() {
@@ -1643,12 +1770,30 @@ fn main() {
         .spawn(move || loop {
             let cfg = core_input::get_input_config();
             let interval_secs = cfg.menubar_refresh_interval_sec.clamp(1, 30) as u64;
+            let ka_active = core_display::get_keep_awake_status().active;
             if cfg.menubar_enabled
                 && cfg.menubar_display_mode != "hidden"
-                && crate::menubar::menubar_mode_needs_live_stats(&cfg)
+                && (crate::menubar::menubar_mode_needs_live_stats(&cfg) || ka_active)
             {
-                let stats = core_monitor::get_menubar_stats();
-                let title = crate::menubar::format_menubar_title(&cfg, &stats);
+                let stats = if crate::menubar::menubar_mode_needs_live_stats(&cfg) {
+                    core_monitor::get_menubar_stats()
+                } else {
+                    core_monitor::MenuBarQuickStats {
+                        cpu_usage_percent: 0.0,
+                        memory_usage_percent: 0.0,
+                        used_memory_bytes: 0,
+                        total_memory_bytes: 16 * 1024 * 1024 * 1024,
+                        cpu_temp_c: 45.0,
+                        gpu_temp_c: 42.0,
+                        net_rx_bytes_per_sec: 0,
+                        net_tx_bytes_per_sec: 0,
+                    }
+                };
+                let title = crate::menubar::format_menubar_title_with_keep_awake(
+                    &cfg,
+                    &stats,
+                    ka_active,
+                );
                 let _ = menubar_ticker_proxy.send_event(AppUserEvent::UpdateMenuBarTitle(title));
             }
             std::thread::sleep(std::time::Duration::from_secs(interval_secs));
@@ -1685,12 +1830,22 @@ fn main() {
         core_input::UiOverlayEvent::SnapOwnWindow(layout) => {
             let _ = tap_proxy.send_event(AppUserEvent::SnapOwnMainWindow(layout));
         }
+        core_input::UiOverlayEvent::ShowEdgeSnapPreview { x, y, w, h, layout } => {
+            let _ = tap_proxy.send_event(AppUserEvent::ShowEdgeSnapPreview { x, y, w, h, layout });
+        }
+        core_input::UiOverlayEvent::HideEdgeSnapPreview => {
+            let _ = tap_proxy.send_event(AppUserEvent::HideEdgeSnapPreview);
+        }
         core_input::UiOverlayEvent::ToggleMainDashboard => {
             let _ = tap_proxy.send_event(AppUserEvent::ToggleLauncher);
         }
         core_input::UiOverlayEvent::HideAllOverlays => {
             let _ = tap_proxy.send_event(AppUserEvent::HideAllOverlays);
         }
+    });
+    let own_snap_proxy = proxy.clone();
+    core_window::register_own_window_snap_callback(move |layout| {
+        let _ = own_snap_proxy.send_event(AppUserEvent::SnapOwnMainWindow(layout.to_string()));
     });
     core_input::register_native_carbon_hotkeys();
     core_input::start_global_input_tap();

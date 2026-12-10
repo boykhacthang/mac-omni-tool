@@ -39,3 +39,33 @@ pub struct ClipboardPageResult {
     pub total_pages: usize,
 }
 
+pub fn default_clipboard_excluded_apps() -> Vec<String> {
+    vec![
+        "com.1password.1password".to_string(),
+        "com.agilebits.onepassword7".to_string(),
+        "com.bitwarden.desktop".to_string(),
+        "org.keepassxc.keepassxc".to_string(),
+        "com.apple.keychainaccess".to_string(),
+        "com.dashlane.Dashlane".to_string(),
+        "com.lastpass.LastPass".to_string(),
+    ]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ClipboardSettings {
+    #[serde(default = "default_clipboard_excluded_apps")]
+    pub excluded_apps: Vec<String>,
+    /// Auto-delete unpinned items older than N days (0 = Never).
+    #[serde(default)]
+    pub retention_days: u32,
+}
+
+impl Default for ClipboardSettings {
+    fn default() -> Self {
+        Self {
+            excluded_apps: default_clipboard_excluded_apps(),
+            retention_days: 0,
+        }
+    }
+}
+

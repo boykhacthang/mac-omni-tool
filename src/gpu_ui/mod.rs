@@ -2164,6 +2164,12 @@ pub fn draw_window_layout_icon(ui: &mut egui::Ui, action: &str) {
         }
         "center" => Rect::from_center_size(inner.center(), egui::vec2(w * 0.72, h * 0.85)),
         "maximize" => inner,
+        "restore" => {
+            let small = Rect::from_center_size(inner.center(), egui::vec2(w * 0.62, h * 0.62));
+            ui.painter()
+                .rect_stroke(inner, Rounding::same(1.5), Stroke::new(1.0_f32, p.text_muted));
+            small
+        }
         _ => inner.shrink(2.0),
     };
 

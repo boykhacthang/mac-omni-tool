@@ -45,6 +45,9 @@ pub struct InputAutomationConfig {
     /// Bật/tắt tính năng Chia cửa sổ bằng phím tắt
     #[serde(default = "default_true")]
     pub window_snapping_enabled: bool,
+    /// Bật/tắt kéo cửa sổ sát mép màn hình để chia nhanh (Edge Snap)
+    #[serde(default = "default_true")]
+    pub edge_snap_enabled: bool,
     /// Bật/tắt Cmd+X và Cmd+V để cắt & dán tệp trong Finder
     #[serde(default)]
     pub finder_cut_paste_enabled: bool,
@@ -101,6 +104,15 @@ pub struct InputAutomationConfig {
     /// Hỏi vị trí lưu và tên file mỗi lần chụp thay vì tự động lưu
     #[serde(default)]
     pub screenshot_ask_where_to_save: bool,
+    /// Bật/tắt nút Dịch Live (Apple Translation) khi chụp vùng
+    #[serde(default = "default_true")]
+    pub live_translate_enabled: bool,
+    /// Ngôn ngữ đích khi dịch vùng chụp ("vi", "en", "ja")
+    #[serde(default = "default_live_translate_target")]
+    pub live_translate_target_lang: String,
+    /// Tự động dịch ngay sau khi kéo chọn xong vùng màn hình
+    #[serde(default)]
+    pub live_translate_auto_on_capture: bool,
 
     // -------------------------------------------------------------------------
     // External Mouse Customization, Smooth Scrolling (120Hz) & Per-App Profiles
@@ -282,11 +294,16 @@ fn default_screenshot_save_directory() -> String {
     "~/Desktop".to_string()
 }
 
+fn default_live_translate_target() -> String {
+    "vi".to_string()
+}
+
 impl Default for InputAutomationConfig {
     fn default() -> Self {
         Self {
             clipboard_enabled: true,
             window_snapping_enabled: true,
+            edge_snap_enabled: true,
             finder_cut_paste_enabled: false,
             finder_cut_active: false,
             mouse_chord_enabled: true,
@@ -308,6 +325,9 @@ impl Default for InputAutomationConfig {
             screenshot_display_id: 0,
             screenshot_save_directory: default_screenshot_save_directory(),
             screenshot_ask_where_to_save: false,
+            live_translate_enabled: true,
+            live_translate_target_lang: default_live_translate_target(),
+            live_translate_auto_on_capture: false,
             external_mouse_enabled: true,
             smooth_scroll_enabled: true,
             scroll_step_px: default_scroll_step_px(),
@@ -407,6 +427,7 @@ impl InputAutomationConfig {
             || self.finder_cut_paste_enabled
             || self.replace_macos_cmd_tab
             || self.window_snapping_enabled
+            || (self.window_snapping_enabled && self.edge_snap_enabled)
             || self.clipboard_enabled
             || screenshot_any
             || !self.mission_control_shortcut.trim().is_empty()
@@ -438,6 +459,14 @@ pub enum UiOverlayEvent {
     TriggerFullscreenEditScreenshot,
     TriggerFullscreenCopyScreenshot,
     SnapOwnWindow(String),
+    ShowEdgeSnapPreview {
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        layout: String,
+    },
+    HideEdgeSnapPreview,
     ToggleMainDashboard,
     HideAllOverlays,
 }

@@ -3,11 +3,131 @@
 use crate::models::{JunkItem, JunkScanSummary, TrashItem, TrashStatus};
 use crate::scan_manager::{invalidate_cleaner_cache, update_scan_progress};
 use rayon::prelude::*;
+use std::ffi::{c_char, c_void, CStr, CString};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
+
+#[link(name = "Foundation", kind = "framework")]
+extern "C" {}
+
+#[link(name = "objc", kind = "dylib")]
+extern "C" {
+    fn objc_getClass(name: *const c_char) -> *mut c_void;
+    fn sel_registerName(name: *const c_char) -> *mut c_void;
+    fn objc_msgSend();
+    fn objc_autoreleasePoolPush() -> *mut c_void;
+    fn objc_autoreleasePoolPop(pool: *mut c_void);
+}
+
+enum TrashOutcome {
+    Trashed,
+    RuntimeUnavailable,
+    Failed(String),
+}
+
+/// Move a file or folder to the native macOS Trash using `NSFileManager.trashItemAtURL:resultingItemURL:error:`.
+/// Works across external drives (`/Volumes/...`) and preserves Finder "Put Back" metadata.
+fn trash_path_via_nsfilemanager(path: &Path) -> TrashOutcome {
+    let Ok(c_path) = CString::new(path.to_string_lossy().as_bytes()) else {
+        return TrashOutcome::Failed("Đường dẫn chứa ký tự null không hợp lệ".to_string());
+    };
+
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let ns_str_cls = objc_getClass(c"NSString".as_ptr());
+        let ns_url_cls = objc_getClass(c"NSURL".as_ptr());
+        let ns_fm_cls = objc_getClass(c"NSFileManager".as_ptr());
+        if ns_str_cls.is_null() || ns_url_cls.is_null() || ns_fm_cls.is_null() {
+            objc_autoreleasePoolPop(pool);
+            return TrashOutcome::RuntimeUnavailable;
+        }
+
+        type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+        type Msg0Cstr = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char;
+        type Msg1Ptr = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
+        type Msg1Cstr = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void;
+        type MsgTrash = unsafe extern "C" fn(
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+            *mut *mut c_void,
+            *mut *mut c_void,
+        ) -> bool;
+
+        let msg0: Msg0 = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg0_cstr: Msg0Cstr = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg1_ptr: Msg1Ptr = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg1_cstr: Msg1Cstr = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg_trash: MsgTrash = std::mem::transmute(objc_msgSend as *const c_void);
+
+        let ns_path = msg1_cstr(
+            ns_str_cls,
+            sel_registerName(c"stringWithUTF8String:".as_ptr()),
+            c_path.as_ptr(),
+        );
+        if ns_path.is_null() {
+            objc_autoreleasePoolPop(pool);
+            return TrashOutcome::Failed("Không thể tạo NSString từ đường dẫn".to_string());
+        }
+
+        let file_url = msg1_ptr(
+            ns_url_cls,
+            sel_registerName(c"fileURLWithPath:".as_ptr()),
+            ns_path,
+        );
+        if file_url.is_null() {
+            objc_autoreleasePoolPop(pool);
+            return TrashOutcome::Failed("Không thể tạo NSURL từ đường dẫn".to_string());
+        }
+
+        let fm = msg0(ns_fm_cls, sel_registerName(c"defaultManager".as_ptr()));
+        if fm.is_null() {
+            objc_autoreleasePoolPop(pool);
+            return TrashOutcome::RuntimeUnavailable;
+        }
+
+        let mut err_obj: *mut c_void = std::ptr::null_mut();
+        let ok = msg_trash(
+            fm,
+            sel_registerName(c"trashItemAtURL:resultingItemURL:error:".as_ptr()),
+            file_url,
+            std::ptr::null_mut(),
+            &mut err_obj,
+        );
+
+        let outcome = if ok {
+            TrashOutcome::Trashed
+        } else {
+            let desc = if !err_obj.is_null() {
+                let ns_desc = msg0(err_obj, sel_registerName(c"localizedDescription".as_ptr()));
+                if !ns_desc.is_null() {
+                    let c_ptr = msg0_cstr(ns_desc, sel_registerName(c"UTF8String".as_ptr()));
+                    if !c_ptr.is_null() {
+                        CStr::from_ptr(c_ptr).to_string_lossy().into_owned()
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            };
+            let msg = if desc.is_empty() {
+                format!("Không thể chuyển '{}' vào Trash", path.display())
+            } else {
+                format!("Không thể chuyển '{}' vào Trash: {}", path.display(), desc)
+            };
+            TrashOutcome::Failed(msg)
+        };
+
+        objc_autoreleasePoolPop(pool);
+        outcome
+    }
+}
 
 pub fn compute_dir_size_fast(path: &Path, max_depth: u32, max_entries: &mut usize) -> u64 {
     if max_depth == 0 || *max_entries == 0 {
@@ -37,8 +157,8 @@ pub fn compute_dir_size_fast(path: &Path, max_depth: u32, max_entries: &mut usiz
 }
 
 pub fn compute_dir_size(path: &Path, max_depth: u32) -> u64 {
-    let mut budget = 1800usize;
-    compute_dir_size_fast(path, max_depth.min(3), &mut budget)
+    let mut budget = 60_000usize;
+    compute_dir_size_fast(path, max_depth.min(8), &mut budget)
 }
 
 pub fn get_trash_status() -> TrashStatus {
@@ -295,6 +415,12 @@ pub fn move_path_to_trash(target_path: &str) -> Result<u64, String> {
             fs::remove_file(&path).map_err(|e| e.to_string())?;
         }
         return Ok(size);
+    }
+
+    match trash_path_via_nsfilemanager(&path) {
+        TrashOutcome::Trashed => return Ok(size),
+        TrashOutcome::Failed(err) => return Err(err),
+        TrashOutcome::RuntimeUnavailable => {}
     }
 
     let file_name = path

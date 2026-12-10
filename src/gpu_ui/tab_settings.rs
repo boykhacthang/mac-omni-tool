@@ -367,6 +367,67 @@ impl DashboardState {
 
             ui.add_space(12.0);
 
+            // Backup & Restore Configuration (.json) Card
+            card_frame().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                setting_row_split(
+                    ui,
+                    |ui| {
+                        let status_arc = self.config_io_status.clone();
+                        let ctx_clone = ui.ctx().clone();
+                        if secondary_button(ui, tr("📥 Import Config (.json)", "📥 Nhập Cấu hình (.json)"))
+                            .clicked()
+                        {
+                            let msg_ok_prefix = tr("Imported config from", "Đã khôi phục cấu hình từ");
+                            std::thread::spawn(move || {
+                                let res = match crate::config_io::import_config_with_dialog() {
+                                    Ok(Some(path)) => Ok(format!("{}: {}", msg_ok_prefix, path)),
+                                    Ok(None) => return,
+                                    Err(e) => Err(e),
+                                };
+                                *status_arc.lock().unwrap() = Some(res);
+                                ctx_clone.request_repaint();
+                            });
+                        }
+
+                        let status_arc2 = self.config_io_status.clone();
+                        let ctx_clone2 = ui.ctx().clone();
+                        if primary_button(ui, tr("📤 Export Config (.json)", "📤 Xuất Cấu hình (.json)"))
+                            .clicked()
+                        {
+                            let msg_ok_prefix = tr("Exported config to", "Đã xuất cấu hình ra");
+                            std::thread::spawn(move || {
+                                let res = match crate::config_io::export_config_with_dialog() {
+                                    Ok(Some(path)) => Ok(format!("{}: {}", msg_ok_prefix, path)),
+                                    Ok(None) => return,
+                                    Err(e) => Err(e),
+                                };
+                                *status_arc2.lock().unwrap() = Some(res);
+                                ctx_clone2.request_repaint();
+                            });
+                        }
+                    },
+                    |ui| {
+                        label_with_tip(
+                            ui,
+                            RichText::new(tr(
+                                "💾 Backup & Restore Configuration",
+                                "💾 Sao lưu & Khôi phục Cấu hình",
+                            ))
+                            .size(13.0)
+                            .strong()
+                            .color(p.text_primary),
+                            tr(
+                                "Export or import shortcuts, mouse profiles, clipboard privacy rules, and duplicate exclusions as a single JSON file.",
+                                "Xuất hoặc nhập toàn bộ phím tắt, hồ sơ chuột rời, loại trừ Clipboard và thư mục quét trùng thành 1 file JSON.",
+                            ),
+                        );
+                    },
+                );
+            });
+
+            ui.add_space(12.0);
+
             // Bottom Card: About Application, Author & Free Community Edition (Ko-fi)
             card_frame().show(ui, |ui| {
                 if ui.available_width() >= 780.0 {
@@ -869,6 +930,218 @@ impl DashboardState {
                     );
                 },
             );
+            thin_divider(ui);
+
+            // Live Region Translation Settings (Apple Translation.framework + older macOS fallback)
+            let dl_prog = core_display::get_translation_addon_download_progress();
+            let mut tr_target_changed = false;
+            setting_row_split(
+                ui,
+                |ui| {
+                    if toggle_switch(ui, &mut self.input_cfg.live_translate_enabled).changed() {
+                        *feat_changed = true;
+                    }
+                    let cur_lbl = match self.input_cfg.live_translate_target_lang.as_str() {
+                        "en" => "English (en)",
+                        "ja" => "日本語 (ja)",
+                        _ => "Tiếng Việt (vi)",
+                    };
+                    egui::ComboBox::from_id_salt("live_translate_target_combo")
+                        .width(136.0)
+                        .selected_text(cur_lbl)
+                        .show_ui(ui, |ui| {
+                            for (code, label) in [
+                                ("vi", "Tiếng Việt (vi)"),
+                                ("en", "English (en)"),
+                                ("ja", "日本語 (ja)"),
+                            ] {
+                                if ui
+                                    .selectable_value(
+                                        &mut self.input_cfg.live_translate_target_lang,
+                                        code.to_string(),
+                                        label,
+                                    )
+                                    .changed()
+                                {
+                                    tr_target_changed = true;
+                                }
+                            }
+                        });
+                },
+                |ui| {
+                    label_with_tip(
+                        ui,
+                        RichText::new(tr(
+                            "🌐 Live Region Translate (OCR + Translate)",
+                            "🌐 Dịch trực tiếp khi chụp vùng (OCR + Dịch)",
+                        ))
+                        .size(12.5)
+                        .strong(),
+                        tr(
+                            "Detects EN/JA text inside screenshot selection via Vision OCR and translates offline to your target language directly on screen (Cmd+T).",
+                            "Tự nhận diện chữ Anh/Nhật trong vùng chụp bằng Vision OCR và dịch offline sang ngôn ngữ đã chọn ngay trên màn hình (Cmd+T).",
+                        ),
+                    );
+                },
+            );
+            if tr_target_changed {
+                self.invalidate_translation_capability_cache();
+                *feat_changed = true;
+            }
+            if self.input_cfg.live_translate_enabled {
+                let tr_cap_opt = self.get_or_refresh_translation_capability(ui.ctx());
+                ui.add_space(4.0);
+                setting_row_split(
+                    ui,
+                    |ui| {
+                        if toggle_switch(ui, &mut self.input_cfg.live_translate_auto_on_capture)
+                            .changed()
+                        {
+                            *feat_changed = true;
+                        }
+                    },
+                    |ui| {
+                        ui.label(
+                            RichText::new(tr(
+                                "Auto-translate immediately after dragging selection",
+                                "Tự động dịch ngay sau khi kéo chọn vùng",
+                            ))
+                            .size(12.0)
+                            .color(p.text_secondary),
+                        );
+                    },
+                );
+                ui.add_space(4.0);
+                sub_card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal_wrapped(|ui| {
+                        if let Some(tr_cap) = tr_cap_opt {
+                            match tr_cap.kind {
+                                core_display::TranslationCapabilityKind::ReadyOffline => {
+                                    badge_pill(
+                                        ui,
+                                        tr("✓ Apple Translation Ready", "✓ Apple Translation Sẵn sàng"),
+                                        p.success,
+                                        p.success_soft,
+                                    );
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "macOS {} • Offline (0 MB RAM)",
+                                            tr_cap.macos_major
+                                        ))
+                                        .size(11.5)
+                                        .color(p.text_secondary),
+                                    );
+                                }
+                                core_display::TranslationCapabilityKind::NeedsAppleLanguagePack => {
+                                    badge_pill(
+                                        ui,
+                                        tr("⚠ Language Pack Not Downloaded", "⚠ Chưa tải gói Ngôn ngữ"),
+                                        p.warning,
+                                        p.warning_soft,
+                                    );
+                                    if secondary_button(
+                                        ui,
+                                        tr("Open Language Settings", "Mở Cài đặt Ngôn ngữ"),
+                                    )
+                                    .clicked()
+                                    {
+                                        core_display::open_macos_translation_language_settings();
+                                    }
+                                    if secondary_button(ui, tr("Disable Feature", "Bỏ qua tính năng"))
+                                        .clicked()
+                                    {
+                                        self.input_cfg.live_translate_enabled = false;
+                                        *feat_changed = true;
+                                    }
+                                }
+                                core_display::TranslationCapabilityKind::UnsupportedOsAddonReady => {
+                                    badge_pill(
+                                        ui,
+                                        tr("✓ Offline Add-on Ready", "✓ Đã có gói Dịch Offline"),
+                                        p.success,
+                                        p.success_soft,
+                                    );
+                                    if secondary_button(ui, tr("Remove Add-on", "Xóa gói tải thêm"))
+                                        .clicked()
+                                    {
+                                        let _ = core_display::remove_translation_addon();
+                                        self.invalidate_translation_capability_cache();
+                                    }
+                                }
+                                core_display::TranslationCapabilityKind::UnsupportedOsNeedsAddon => {
+                                    let mac_badge = format!("macOS {} < 26", tr_cap.macos_major);
+                                    badge_pill(
+                                        ui,
+                                        &mac_badge,
+                                        p.warning,
+                                        p.warning_soft,
+                                    );
+                                    ui.label(
+                                        RichText::new(tr(
+                                            "Built-in Apple Translation needs macOS 26+. Download optional offline pack (~1.1 GB) or skip this feature.",
+                                            "Apple Translation tích hợp cần macOS 26+. Có thể tải thêm gói dịch offline (~1.1 GB) hoặc bỏ qua tính năng này.",
+                                        ))
+                                        .size(11.5)
+                                        .color(p.text_secondary),
+                                    );
+                                    if dl_prog.downloading {
+                                        ui.label(
+                                            RichText::new(&dl_prog.status_message)
+                                                .size(11.5)
+                                                .color(p.accent),
+                                        );
+                                        if secondary_button(ui, tr("Cancel", "Hủy tải")).clicked() {
+                                            core_display::cancel_translation_addon_download();
+                                        }
+                                        ui.ctx()
+                                            .request_repaint_after(std::time::Duration::from_millis(250));
+                                    } else {
+                                        if !tr_cap.addon_model_installed {
+                                            if primary_button(
+                                                ui,
+                                                tr("⬇ Download Add-on (~1.1 GB)", "⬇ Tải thêm (~1.1 GB)"),
+                                            )
+                                            .clicked()
+                                            {
+                                                core_display::start_translation_addon_download();
+                                                ui.ctx().request_repaint();
+                                            }
+                                        } else if !tr_cap.addon_cli_available {
+                                            ui.label(
+                                                RichText::new(tr(
+                                                    "Model downloaded! Install runtime via: brew install llama.cpp",
+                                                    "Đã tải model! Chạy thêm: brew install llama.cpp",
+                                                ))
+                                                .size(11.5)
+                                                .color(p.warning),
+                                            );
+                                        }
+                                        if secondary_button(ui, tr("Skip Feature", "Bỏ qua tính năng"))
+                                            .clicked()
+                                        {
+                                            self.input_cfg.live_translate_enabled = false;
+                                            *feat_changed = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if secondary_button(ui, "🔄").clicked() {
+                                self.invalidate_translation_capability_cache();
+                            }
+                        } else {
+                            ui.label(
+                                RichText::new(tr(
+                                    "Checking Apple Translation status...",
+                                    "Đang kiểm tra Apple Translation...",
+                                ))
+                                .size(11.5)
+                                .color(p.text_secondary),
+                            );
+                        }
+                    });
+                });
+            }
             thin_divider(ui);
 
             // 5. Clipboard Drawer
@@ -1484,9 +1757,7 @@ impl DashboardState {
                         ))
                         .clicked()
                     {
-                        core_window::reset_and_request_permissions();
-                        core_input::notify_permissions_changed();
-                        self.permissions = core_window::get_permissions_status();
+                        self.trigger_reset_permissions_async(ui.ctx());
                     }
                     if secondary_button(ui, tr("🔄 Re-check", "🔄 Kiểm tra lại")).clicked() {
                         core_input::notify_permissions_changed();
@@ -1691,8 +1962,8 @@ impl DashboardState {
                 });
                 ui.label(
                     RichText::new(tr(
-                        "7-in-1 Native Rust + Metal GPU Utility for macOS (Apple Silicon & Intel).",
-                        "Bộ công cụ All-in-One 7-trong-1 siêu nhẹ viết bằng Rust + Metal GPU cho macOS.",
+                        "7-in-1 Native Rust + Metal GPU Utility for macOS (Apple Silicon arm64).",
+                        "Bộ công cụ All-in-One 7-trong-1 siêu nhẹ viết bằng Rust + Metal GPU cho macOS (Apple Silicon arm64).",
                     ))
                     .size(11.5)
                     .color(p.text_secondary),

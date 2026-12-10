@@ -8,15 +8,21 @@ pub mod pasteboard;
 pub mod storage;
 
 pub use codec::{base64_encode, decode_base64_png, fnv1a_hash, now_unix_ms};
-pub use models::{ClipboardItem, ClipboardPageResult, ClipboardStats, MAX_CLIPBOARD_ITEMS};
+pub use models::{
+    default_clipboard_excluded_apps, ClipboardItem, ClipboardPageResult, ClipboardSettings,
+    ClipboardStats, MAX_CLIPBOARD_ITEMS,
+};
 pub use pasteboard::{
     activate_clipboard_item, copy_png_bytes_to_clipboard, copy_text_to_clipboard,
     poll_pasteboard_once, resolve_save_dir, save_png_bytes_to_file, start_clipboard_watcher,
 };
 pub use storage::{
     app_data_dir, clear_unpinned_clipboard_items, db_path, delete_clipboard_item,
-    get_clipboard_stats, images_dir, is_clipboard_enabled, query_clipboard_items,
-    query_clipboard_page, record_clipboard_entry, set_clipboard_enabled, toggle_pin_clipboard_item,
+    get_clipboard_settings, get_clipboard_stats, images_dir, is_app_excluded_from_clipboard,
+    is_clipboard_enabled, prune_expired_clipboard_items, prune_expired_clipboard_items_before,
+    query_clipboard_items, query_clipboard_page, record_clipboard_entry,
+    reset_clipboard_excluded_apps, set_clipboard_enabled, toggle_pin_clipboard_item,
+    update_clipboard_settings,
 };
 
 #[cfg(test)]
@@ -87,5 +93,18 @@ mod tests {
 
         // Clean up test entry
         assert!(delete_clipboard_item(found.id));
+    }
+
+    #[test]
+    fn test_clipboard_excluded_apps_and_retention_pruning() {
+        assert!(is_app_excluded_from_clipboard("com.1password.1password"));
+        assert!(is_app_excluded_from_clipboard("COM.BITWARDEN.DESKTOP"));
+        assert!(!is_app_excluded_from_clipboard("com.google.Chrome"));
+
+        let h = format!("unit_test_prune_{}", now_unix_ms());
+        record_clipboard_entry("text", "Old temp clipboard item", "", 23, &h, "UnitTest");
+        // Prune with cutoff slightly in the future -> item is unpinned and older than cutoff
+        let deleted = prune_expired_clipboard_items_before(now_unix_ms() + 60_000);
+        assert!(deleted >= 1);
     }
 }

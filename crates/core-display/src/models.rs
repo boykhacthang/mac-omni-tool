@@ -24,6 +24,10 @@ pub struct AudioSystemState {
     pub input_devices: Vec<AudioDeviceInfo>,
 }
 
+fn default_brightness_mode() -> String {
+    "gamma".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DisplayInfo {
     pub id: u32,
@@ -43,6 +47,8 @@ pub struct DisplayInfo {
     /// Color warmth from 0.0 (normal) to 1.0 (warmest / Night Shift)
     pub warmth: f32,
     pub supports_hardware_brightness: bool,
+    #[serde(default = "default_brightness_mode")]
+    pub brightness_mode: String, // "native" | "ddc" | "gamma"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
