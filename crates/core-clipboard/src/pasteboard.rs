@@ -13,6 +13,71 @@ use std::time::Duration;
 
 static LAST_CHANGE_COUNT: AtomicIsize = AtomicIsize::new(-1);
 static WATCHER_RUNNING: AtomicBool = AtomicBool::new(false);
+static SUPPRESS_CAPTURE: AtomicBool = AtomicBool::new(false);
+
+/// Temporarily suppress the clipboard watcher (e.g. while probing `Cmd+C` + restoring the pasteboard).
+/// Re-enabling automatically synchronizes `LAST_CHANGE_COUNT` so transient probes are never recorded.
+pub fn set_pasteboard_capture_suppressed(suppressed: bool) {
+    if suppressed {
+        SUPPRESS_CAPTURE.store(true, Ordering::SeqCst);
+    } else {
+        sync_pasteboard_change_count();
+        SUPPRESS_CAPTURE.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Strip rich formatting (HTML/RTF/fonts) from the current pasteboard text, leaving plain UTF-8 text.
+/// Returns `true` if plain text was present and written back.
+pub fn strip_pasteboard_to_plain_text() -> bool {
+    let mut plain_opt: Option<String> = None;
+    unsafe {
+        let pool = objc_autoreleasePoolPush();
+        let pb_cls = objc_getClass(c"NSPasteboard".as_ptr());
+        let ns_str_cls = objc_getClass(c"NSString".as_ptr());
+        if !pb_cls.is_null() && !ns_str_cls.is_null() {
+            type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+            type Msg0Cstr = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *const c_char;
+            type Msg1 = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
+            type Msg1Str = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_char) -> *mut c_void;
+            let msg0: Msg0 = std::mem::transmute(objc_msgSend as *const c_void);
+            let msg0_cstr: Msg0Cstr = std::mem::transmute(objc_msgSend as *const c_void);
+            let msg1: Msg1 = std::mem::transmute(objc_msgSend as *const c_void);
+            let msg1_str: Msg1Str = std::mem::transmute(objc_msgSend as *const c_void);
+
+            let pb = msg0(pb_cls, sel_registerName(c"generalPasteboard".as_ptr()));
+            if !pb.is_null() {
+                let sel_str_utf8 = sel_registerName(c"stringWithUTF8String:".as_ptr());
+                let sel_str_for_type = sel_registerName(c"stringForType:".as_ptr());
+                let sel_utf8 = sel_registerName(c"UTF8String".as_ptr());
+                for mime in [c"public.utf8-plain-text".as_ptr(), c"NSStringPboardType".as_ptr()] {
+                    let ns_type = msg1_str(ns_str_cls, sel_str_utf8, mime);
+                    if !ns_type.is_null() {
+                        let ns_val = msg1(pb, sel_str_for_type, ns_type);
+                        if !ns_val.is_null() {
+                            let cptr = msg0_cstr(ns_val, sel_utf8);
+                            if !cptr.is_null() {
+                                let s = CStr::from_ptr(cptr).to_string_lossy().into_owned();
+                                if !s.is_empty() {
+                                    plain_opt = Some(s);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        objc_autoreleasePoolPop(pool);
+    }
+
+    let Some(plain) = plain_opt else {
+        return false;
+    };
+    set_pasteboard_capture_suppressed(true);
+    let ok = copy_text_to_clipboard(&plain);
+    set_pasteboard_capture_suppressed(false);
+    ok
+}
 
 /// Synchronize `LAST_CHANGE_COUNT` with the current `NSPasteboard.generalPasteboard.changeCount`
 /// so items copied while the Clipboard Manager was disabled are not retroactively captured upon re-enabling.
@@ -408,7 +473,7 @@ unsafe fn frontmost_app_bundle_and_name(
 
 /// Single 250ms poll cycle wrapped in an Objective-C autoreleasepool (0% CPU, 0 memory leak).
 pub fn poll_pasteboard_once() {
-    if !is_clipboard_enabled() {
+    if !is_clipboard_enabled() || SUPPRESS_CAPTURE.load(Ordering::SeqCst) {
         return;
     }
     unsafe {

@@ -1,6 +1,6 @@
 use crate::events::{AppUserEvent, MAX_SCREENSHOT_SLOTS};
 use crate::gpu_ui::{danger_button, palette, primary_button, secondary_button};
-use crate::i18n::tr;
+use crate::i18n::t;
 use crate::macos_window::{draw_text_rgba8, encode_rgba8_to_png};
 use egui::{
     Color32, ColorImage, CursorIcon, FontId, Key, Margin, Pos2, Rect, Rounding, Sense, Stroke,
@@ -9,6 +9,14 @@ use egui::{
 use egui_winit::winit::event_loop::EventLoopProxy;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+
+#[derive(Clone)]
+struct RenderedTranslateOverlay {
+    orig_idx: usize,
+    rect: Rect,
+    font_sz: f32,
+    lines: Vec<String>,
+}
 
 #[derive(Clone)]
 enum TranslateJobState {
@@ -575,10 +583,7 @@ impl ScreenshotSlotUi {
                                             egui::TextEdit::singleline(&mut self.text_input_buf)
                                                 .text_color(self.stroke_color)
                                                 .hint_text(
-                                                    egui::RichText::new(tr(
-                                                        "Type annotation...",
-                                                        "Nhập chữ chú thích...",
-                                                    ))
+                                                    egui::RichText::new(t("screenshot.type_annotation"))
                                                     .color(Color32::from_rgb(148, 163, 184)),
                                                 ),
                                         )
@@ -610,7 +615,7 @@ impl ScreenshotSlotUi {
                                 }
                                 if is_editing_existing {
                                     let del_btn = danger_button(ui, "🗑")
-                                        .on_hover_text(tr("Delete text", "Xóa chữ"));
+                                        .on_hover_text(t("screenshot.delete_text"));
                                     if del_btn.hovered() || del_btn.clicked() {
                                         text_ui_interacted = true;
                                     }
@@ -667,57 +672,42 @@ impl ScreenshotSlotUi {
                                         (
                                             AnnotationTool::Rect,
                                             "▭",
-                                            tr(
-                                                "Rectangle (drag inside region)",
-                                                "Vẽ khung chữ nhật (kéo trong vùng chọn)",
-                                            ),
+                                            t("screenshot.rectangle_drag_inside_region"),
                                         ),
                                         (
                                             AnnotationTool::Arrow,
                                             "↗",
-                                            tr("Arrow", "Vẽ mũi tên"),
+                                            t("screenshot.arrow"),
                                         ),
                                         (
                                             AnnotationTool::Line,
                                             "╱",
-                                            tr("Line", "Vẽ đường thẳng"),
+                                            t("screenshot.line"),
                                         ),
                                         (
                                             AnnotationTool::Pen,
                                             "✎",
-                                            tr("Freehand Pen", "Vẽ tự do (Bút)"),
+                                            t("screenshot.freehand_pen"),
                                         ),
                                         (
                                             AnnotationTool::Text,
                                             "T",
-                                            tr(
-                                                "Insert or edit Text (click existing text to edit)",
-                                                "Chèn hoặc sửa chữ (nhấp vào chữ cũ để sửa)",
-                                            ),
+                                            t("screenshot.insert_edit_text_click_existing"),
                                         ),
                                         (
                                             AnnotationTool::Mosaic,
                                             "▦",
-                                            tr(
-                                                "Mosaic / Blur sensitive info",
-                                                "Làm mờ / che thông tin (Mosaic)",
-                                            ),
+                                            t("screenshot.mosaic_blur_sensitive_info"),
                                         ),
                                         (
                                             AnnotationTool::Select,
                                             "✥",
-                                            tr(
-                                                "Select & move text or region (double-click text to edit, Backspace to delete)",
-                                                "Chọn & di chuyển chữ hoặc vùng (nhấp đúp chữ để sửa, Backspace để xóa)",
-                                            ),
+                                            t("screenshot.select_move_text_region_double"),
                                         ),
                                         (
                                             AnnotationTool::Eyedropper,
                                             "🎨",
-                                            tr(
-                                                "Color Picker / Eyedropper (I)",
-                                                "Chấm mã màu màn hình (I)",
-                                            ),
+                                            t("screenshot.color_picker_eyedropper_i"),
                                         ),
                                     ];
                                     for (t, icon, tip) in tools {
@@ -742,25 +732,25 @@ impl ScreenshotSlotUi {
                                     let colors = [
                                         (
                                             Color32::from_rgb(239, 68, 68),
-                                            tr("Red", "Đỏ"),
+                                            t("screenshot.red"),
                                         ),
                                         (
                                             Color32::from_rgb(245, 158, 11),
-                                            tr("Amber", "Vàng cam"),
+                                            t("screenshot.amber"),
                                         ),
                                         (
                                             Color32::from_rgb(34, 197, 94),
-                                            tr("Green", "Xanh lá"),
+                                            t("screenshot.green"),
                                         ),
                                         (
                                             Color32::from_rgb(59, 130, 246),
-                                            tr("Blue", "Xanh dương"),
+                                            t("screenshot.blue"),
                                         ),
                                         (
                                             Color32::from_rgb(168, 85, 247),
-                                            tr("Purple", "Tím"),
+                                            t("screenshot.purple"),
                                         ),
-                                        (Color32::WHITE, tr("White", "Trắng")),
+                                        (Color32::WHITE, t("screenshot.white")),
                                     ];
                                     for (col, tip) in colors {
                                         let (rect, resp) = ui.allocate_exact_size(
@@ -798,26 +788,17 @@ impl ScreenshotSlotUi {
                                         (
                                             2.5_f32,
                                             3.0_f32,
-                                            tr(
-                                                "Thin stroke / Small text",
-                                                "Nét mảnh / Chữ nhỏ",
-                                            ),
+                                            t("screenshot.thin_stroke_small_text"),
                                         ),
                                         (
                                             4.0_f32,
                                             4.5_f32,
-                                            tr(
-                                                "Medium stroke / Medium text",
-                                                "Nét vừa / Chữ vừa",
-                                            ),
+                                            t("screenshot.medium_stroke_medium_text"),
                                         ),
                                         (
                                             6.5_f32,
                                             6.2_f32,
-                                            tr(
-                                                "Thick stroke / Large text",
-                                                "Nét đậm / Chữ lớn",
-                                            ),
+                                            t("screenshot.thick_stroke_large_text"),
                                         ),
                                     ];
                                     for (w_val, dot_r, tip) in sizes {
@@ -861,10 +842,7 @@ impl ScreenshotSlotUi {
                                     ui.separator();
 
                                     // Undo & Fullscreen
-                                    let undo_btn = secondary_button(ui, "↶").on_hover_text(tr(
-                                        "Undo last annotation (Cmd+Z)",
-                                        "Hoàn tác nét vừa vẽ (Cmd+Z)",
-                                    ));
+                                    let undo_btn = secondary_button(ui, "↶").on_hover_text(t("screenshot.undo_last_annotation_cmd_plus"));
                                     if undo_btn.hovered() || undo_btn.clicked() {
                                         toolbar_interacted = true;
                                     }
@@ -874,11 +852,8 @@ impl ScreenshotSlotUi {
                                     }
 
                                     let full_btn =
-                                        secondary_button(ui, tr("⛶ Full", "⛶ Toàn màn"))
-                                            .on_hover_text(tr(
-                                                "Select entire display",
-                                                "Chọn toàn bộ màn hình",
-                                            ));
+                                        secondary_button(ui, t("screenshot.full"))
+                                            .on_hover_text(t("screenshot.select_entire_display"));
                                     if full_btn.hovered() || full_btn.clicked() {
                                         toolbar_interacted = true;
                                     }
@@ -896,26 +871,17 @@ impl ScreenshotSlotUi {
                                     let alt_held = ctx.input(|i| i.modifiers.alt);
                                     let cfg = core_input::get_input_config();
                                     let save_tip = if cfg.screenshot_ask_where_to_save {
-                                        tr(
-                                            "Save PNG (Cmd+S) • Open dialog to choose location and name",
-                                            "Lưu ảnh PNG (Cmd+S) • Mở hộp thoại chọn vị trí lưu và đặt tên",
-                                        )
+                                        t("screenshot.save_png_cmd_plus_s")
                                         .to_string()
                                     } else {
                                         format!(
                                             "{} {} (Cmd+S) • {}",
-                                            tr("Save to", "Lưu vào"),
+                                            t("screenshot.save"),
                                             cfg.screenshot_save_directory,
-                                            tr(
-                                                "Hold Option or Cmd+Shift+S to choose folder",
-                                                "Giữ Option hoặc Cmd+Shift+S để chọn vị trí",
-                                            ),
+                                            t("screenshot.hold_option_cmd_plus_shift"),
                                         )
                                     };
-                                    let ocr_btn = secondary_button(ui, "🔤 OCR").on_hover_text(tr(
-                                        "Extract text from selection via macOS Vision OCR (Cmd+E)",
-                                        "Trích xuất chữ trong vùng chọn bằng macOS Vision OCR (Cmd+E)",
-                                    ));
+                                    let ocr_btn = secondary_button(ui, "🔤 OCR").on_hover_text(t("screenshot.extract_text_selection_via_macos"));
                                     if ocr_btn.hovered() || ocr_btn.clicked() {
                                         toolbar_interacted = true;
                                     }
@@ -930,21 +896,18 @@ impl ScreenshotSlotUi {
                                                 Some(TranslateJobState::Loading { .. })
                                             );
                                         let tr_lbl = if is_loading {
-                                            tr("🌐 Translating...", "🌐 Đang dịch...")
+                                            t("screenshot.translating")
                                         } else if self.translate_active {
-                                            tr("🌐 Hide", "🌐 Ẩn dịch")
+                                            t("screenshot.hide")
                                         } else {
-                                            tr("🌐 Translate", "🌐 Dịch")
+                                            t("screenshot.translate")
                                         };
                                         let tr_btn = if self.translate_active {
                                             primary_button(ui, tr_lbl)
                                         } else {
                                             secondary_button(ui, tr_lbl)
                                         }
-                                        .on_hover_text(tr(
-                                            "Detect & translate text directly on screen via Apple Translation (Cmd+T)",
-                                            "Tự nhận diện & dịch trực tiếp trên màn hình bằng Apple Translation (Cmd+T)",
-                                        ));
+                                        .on_hover_text(t("screenshot.detect_translate_text_directly_screen"));
                                         if tr_btn.hovered() || tr_btn.clicked() {
                                             toolbar_interacted = true;
                                         }
@@ -953,7 +916,7 @@ impl ScreenshotSlotUi {
                                         }
                                     }
 
-                                    let save_btn = secondary_button(ui, tr("💾 Save", "💾 Lưu PNG"))
+                                    let save_btn = secondary_button(ui, t("screenshot.save_2"))
                                         .on_hover_text(save_tip);
                                     if save_btn.hovered() || save_btn.clicked() {
                                         toolbar_interacted = true;
@@ -965,21 +928,15 @@ impl ScreenshotSlotUi {
                                             do_save = true;
                                         }
                                     }
-                                    let copy_btn = primary_button(ui, tr("📋 Copy ↵", "📋 Copy ↵"))
-                                        .on_hover_text(tr(
-                                            "Copy to Clipboard and close overlay (Enter / Cmd+C)",
-                                            "Copy vào Clipboard và đóng overlay (Enter / Cmd+C)",
-                                        ));
+                                    let copy_btn = primary_button(ui, t("screenshot.copy"))
+                                        .on_hover_text(t("screenshot.copy_clipboard_close_overlay_enter"));
                                     if copy_btn.hovered() || copy_btn.clicked() {
                                         toolbar_interacted = true;
                                     }
                                     if copy_btn.clicked() {
                                         do_copy = true;
                                     }
-                                    let esc_btn = danger_button(ui, "✕ Esc").on_hover_text(tr(
-                                        "Close (Esc / Cmd+W) • Press Esc 3 times or Ctrl+Shift+Esc for emergency quit",
-                                        "Đóng (Esc / Cmd+W) • Nhấn Esc 3 lần hoặc Ctrl+Shift+Esc để tắt app khẩn cấp",
-                                    ));
+                                    let esc_btn = danger_button(ui, "✕ Esc").on_hover_text(t("screenshot.close_esc_cmd_plus_w"));
                                     if esc_btn.hovered() || esc_btn.clicked() {
                                         toolbar_interacted = true;
                                     }
@@ -1192,10 +1149,7 @@ impl ScreenshotSlotUi {
                         let hint = format!(
                             "🖥 {} — {}",
                             self.display_name,
-                            tr(
-                                "Click to select Fullscreen (Esc to cancel)",
-                                "Nhấp chuột để chọn Toàn màn hình (Esc để hủy)"
-                            )
+                            t("screenshot.click_select_fullscreen_esc_cancel")
                         );
                         let top_center = egui::pos2(panel_rect.center().x, panel_rect.top() + 28.0);
                         let pill_rect =
@@ -1551,7 +1505,7 @@ impl ScreenshotSlotUi {
                 std::thread::spawn(move || {
                     let _ = core_clipboard::copy_text_to_clipboard(&text_to_copy);
                     let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
-                        title: tr("Color Copied", "Đã sao chép mã màu").to_string(),
+                        title: t("screenshot.color_copied").to_string(),
                         body: format!("{} • {} • {}", sampled.hex, sampled.rgb, sampled.hsl),
                     });
                 });
@@ -2052,7 +2006,7 @@ impl ScreenshotSlotUi {
         painter.text(
             egui::pos2(card.center().x, card.bottom() - 9.0),
             egui::Align2::CENTER_BOTTOM,
-            tr("Click: HEX • Right-click: RGB • Esc", "Click: HEX • Phải: RGB • Esc"),
+            t("screenshot.click_hex_right_click_rgb"),
             FontId::proportional(9.5),
             Color32::from_rgb(148, 163, 184),
         );
@@ -2096,8 +2050,8 @@ impl ScreenshotSlotUi {
         std::thread::spawn(move || {
             let Some(bytes) = png_bytes else {
                 let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
-                    title: tr("OCR Failed", "Lỗi OCR").to_string(),
-                    body: tr("Failed to crop region.", "Không thể cắt vùng ảnh.").to_string(),
+                    title: t("screenshot.ocr_failed").to_string(),
+                    body: t("screenshot.failed_crop_region").to_string(),
                 });
                 return;
             };
@@ -2106,13 +2060,13 @@ impl ScreenshotSlotUi {
                     let _ = core_clipboard::copy_text_to_clipboard(&text);
                     let preview: String = text.replace('\n', " ").chars().take(70).collect();
                     let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
-                        title: tr("OCR Copied to Clipboard", "Đã copy chữ OCR").to_string(),
+                        title: t("screenshot.ocr_copied_clipboard").to_string(),
                         body: preview,
                     });
                 }
                 Err(err) => {
                     let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
-                        title: tr("OCR Result", "Kết quả OCR").to_string(),
+                        title: t("screenshot.ocr_result").to_string(),
                         body: err,
                     });
                 }
@@ -2298,15 +2252,22 @@ impl ScreenshotSlotUi {
         }
     }
 
-    fn paint_live_translate_blocks(
+    fn compact_lang_tag(code: &str) -> String {
+        match code {
+            "zh-Hans" => "ZH-S".to_string(),
+            "zh-Hant" => "ZH-T".to_string(),
+            other => other.to_ascii_uppercase(),
+        }
+    }
+
+    fn compute_live_translate_overlays(
         &self,
         ctx: &egui::Context,
-        painter: &egui::Painter,
         screen_rect: Rect,
         sel: Rect,
         res: &core_display::LiveTranslationResult,
-        pointer_pos: Option<Pos2>,
-    ) -> Vec<(usize, Rect)> {
+    ) -> Vec<(RenderedTranslateOverlay, std::sync::Arc<egui::Galley>)> {
+        crate::gpu_ui::ensure_cjk_font_if_needed(ctx, &res.full_translated);
         let pad_x = 4.0_f32;
         let pad_y = 2.0_f32;
         let min_font = (8.0_f32 * self.translate_font_scale).clamp(7.0, 11.0);
@@ -2327,12 +2288,11 @@ impl ScreenshotSlotUi {
             })
             .collect();
 
-        let mut item_indices: Vec<usize> = Vec::with_capacity(raw_items.len());
+        let mut item_meta: Vec<(usize, f32)> = Vec::with_capacity(raw_items.len());
         let mut rects: Vec<Rect> = Vec::with_capacity(raw_items.len());
         let mut galleys = Vec::with_capacity(raw_items.len());
 
         for &(orig_idx, blk, bx, by, bw, bh) in &raw_items {
-            item_indices.push(orig_idx);
             // Find horizontal limit before hitting a right-hand sibling block in the same vertical band
             let mut right_limit = sel.max.x - 4.0;
             for &(_, _, obx, oby, _, obh) in &raw_items {
@@ -2392,29 +2352,71 @@ impl ScreenshotSlotUi {
                 egui::pos2(px, by),
                 egui::vec2(box_w, box_h),
             ));
+            item_meta.push((orig_idx, font_sz));
             galleys.push(best_galley);
         }
 
         Self::resolve_non_overlapping_rects(&mut rects, screen_rect.bottom());
 
+        item_meta
+            .into_iter()
+            .zip(rects.into_iter())
+            .zip(galleys.into_iter())
+            .map(|(((orig_idx, font_sz), rect), galley)| {
+                let mut lines: Vec<String> = galley
+                    .rows
+                    .iter()
+                    .map(|r| r.glyphs.iter().map(|g| g.chr).collect::<String>())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if lines.is_empty() {
+                    if let Some((_, blk, _, _, _, _)) =
+                        raw_items.iter().find(|x| x.0 == orig_idx)
+                    {
+                        lines.push(blk.translated.clone());
+                    }
+                }
+                (
+                    RenderedTranslateOverlay {
+                        orig_idx,
+                        rect,
+                        font_sz,
+                        lines,
+                    },
+                    galley,
+                )
+            })
+            .collect()
+    }
+
+    fn paint_live_translate_blocks(
+        &self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        screen_rect: Rect,
+        sel: Rect,
+        res: &core_display::LiveTranslationResult,
+        pointer_pos: Option<Pos2>,
+    ) -> Vec<(usize, Rect)> {
+        let pad_x = 4.0_f32;
+        let pad_y = 2.0_f32;
+        let overlays = self.compute_live_translate_overlays(ctx, screen_rect, sel, res);
         let clip_rect = sel.union(Rect::from_min_max(
             sel.min,
             egui::pos2(
                 sel.max.x,
-                rects
+                overlays
                     .iter()
-                    .map(|r| r.max.y + 4.0)
+                    .map(|(ov, _)| ov.rect.max.y + 4.0)
                     .fold(sel.max.y, f32::max)
                     .min(screen_rect.bottom()),
             ),
         ));
         let clip_painter = painter.with_clip_rect(clip_rect);
-        let mut hit_rects: Vec<(usize, Rect)> = Vec::with_capacity(rects.len());
-        for ((orig_idx, rect), galley) in item_indices
-            .into_iter()
-            .zip(rects.into_iter())
-            .zip(galleys.into_iter())
-        {
+        let mut hit_rects: Vec<(usize, Rect)> = Vec::with_capacity(overlays.len());
+        for (ov, galley) in overlays {
+            let orig_idx = ov.orig_idx;
+            let rect = ov.rect;
             let is_hidden = self.translate_hidden_blocks.contains(&orig_idx);
             let is_hovered = pointer_pos.is_some_and(|p| rect.contains(p));
             if is_hidden {
@@ -2478,26 +2480,27 @@ impl ScreenshotSlotUi {
             return (None, false);
         };
 
-        // Place card above selection top-right (never collides with dim pill top-left or bottom toolbar)
+        // Place card cleanly above selection top-right (2 compact rows when Ready)
         let card_w = (if matches!(state, TranslateJobState::Loading { .. }) && self.translate_overlay_mode {
-            280.0_f32
+            290.0_f32
         } else {
-            520.0_f32
+            548.0_f32
         })
-        .min((screen_rect.width() - 24.0).max(220.0));
+        .min((screen_rect.width() - 24.0).max(260.0));
 
         let px = (sel.right().min(screen_rect.right() - 12.0) - card_w).max(screen_rect.left() + 12.0);
-        let py = if sel.top() >= 84.0 {
-            (sel.top() - 78.0).max(screen_rect.top() + 8.0)
+        let py = if sel.top() >= 98.0 {
+            (sel.top() - 92.0).max(screen_rect.top() + 8.0)
         } else if !self.translate_overlay_mode {
-            (sel.top() + 34.0).min((screen_rect.bottom() - 220.0).max(screen_rect.top() + 8.0))
+            (sel.top() + 34.0).min((screen_rect.bottom() - 240.0).max(screen_rect.top() + 8.0))
         } else {
-            (sel.top() + 32.0).min((screen_rect.bottom() - 96.0).max(screen_rect.top() + 8.0))
+            (sel.top() + 32.0).min((screen_rect.bottom() - 110.0).max(screen_rect.top() + 8.0))
         };
 
         let mut interacted = false;
         let mut switch_target: Option<String> = None;
         let mut copy_text: Option<String> = None;
+        let mut copy_translated_image: Option<core_display::LiveTranslationResult> = None;
         let mut open_lang_settings = false;
         let mut open_addon_settings = false;
         let mut disable_feature = false;
@@ -2523,16 +2526,15 @@ impl ScreenshotSlotUi {
                             TranslateJobState::Loading { done, total, partial } => {
                                 ui.horizontal(|ui| {
                                     let status = if *total > 0 {
-                                        if crate::i18n::is_vi() {
-                                            format!("🌐 Đang dịch... ({}/{} dòng)", done, total)
-                                        } else {
-                                            format!("🌐 Translating... ({}/{})", done, total)
-                                        }
-                                    } else {
-                                        tr(
-                                            "🌐 Recognizing text...",
-                                            "🌐 Đang nhận diện chữ...",
+                                        crate::i18n::tf(
+                                            "screenshot.translating_progress",
+                                            &[
+                                                ("done", &done.to_string()),
+                                                ("total", &total.to_string()),
+                                            ],
                                         )
+                                    } else {
+                                        t("screenshot.recognizing_text")
                                         .to_string()
                                     };
                                     ui.label(
@@ -2552,6 +2554,7 @@ impl ScreenshotSlotUi {
                                 if !self.translate_overlay_mode {
                                     if let Some(res) = partial {
                                         if !res.full_translated.trim().is_empty() {
+                                            crate::gpu_ui::ensure_cjk_font_if_needed(ctx, &res.full_translated);
                                             ui.add_space(6.0);
                                             egui::ScrollArea::vertical()
                                                 .max_height(210.0)
@@ -2567,42 +2570,100 @@ impl ScreenshotSlotUi {
                                 }
                             }
                             TranslateJobState::Ready(res) => {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "🌐 {} → {}",
-                                            res.source_lang.to_ascii_uppercase(),
-                                            res.target_lang.to_ascii_uppercase()
+                                crate::gpu_ui::ensure_cjk_font_if_needed(ctx, &res.full_translated);
+                                crate::gpu_ui::ensure_cjk_font_if_needed(ctx, &res.full_original);
+
+                                // Row 1: Detected pair pill + segmented target language selector + Close button
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    egui::Frame::none()
+                                        .fill(Color32::from_rgba_unmultiplied(59, 130, 246, 36))
+                                        .rounding(Rounding::same(6.0))
+                                        .inner_margin(Margin::symmetric(7.0, 3.0))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "🌐 {} → {}",
+                                                    Self::compact_lang_tag(&res.source_lang),
+                                                    Self::compact_lang_tag(&res.target_lang)
+                                                ))
+                                                .size(11.5)
+                                                .strong()
+                                                .color(Color32::from_rgb(147, 197, 253)),
+                                            );
+                                        });
+
+                                    egui::Frame::none()
+                                        .fill(Color32::from_rgba_unmultiplied(30, 41, 59, 215))
+                                        .stroke(Stroke::new(
+                                            0.8_f32,
+                                            Color32::from_rgba_unmultiplied(148, 163, 184, 48),
                                         ))
-                                        .size(11.5)
-                                        .strong()
-                                        .color(Color32::from_rgb(96, 165, 250)),
+                                        .rounding(Rounding::same(7.0))
+                                        .inner_margin(Margin::symmetric(3.0, 2.0))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 3.0;
+                                                for (code, lbl, tip) in [
+                                                    ("vi", "VI", "Tiếng Việt"),
+                                                    ("en", "EN", "English"),
+                                                    ("ja", "JA", "Tiếng Nhật (ja)"),
+                                                    ("zh-Hans", "ZH-S", "Trung Giản thể (zh-Hans)"),
+                                                    ("zh-Hant", "ZH-T", "Trung Phồn thể (zh-Hant)"),
+                                                ] {
+                                                    let active_lang = self.translate_target_lang == code;
+                                                    let btn = if active_lang {
+                                                        primary_button(ui, lbl)
+                                                    } else {
+                                                        secondary_button(ui, lbl)
+                                                    }
+                                                    .on_hover_text(tip);
+                                                    if btn.hovered() || btn.clicked() {
+                                                        interacted = true;
+                                                    }
+                                                    if btn.clicked() && !active_lang {
+                                                        switch_target = Some(code.to_string());
+                                                    }
+                                                }
+                                            });
+                                        });
+
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let x_btn = danger_button(ui, "✕").on_hover_text(t("screenshot.hide_live_translation_keeps_session"));
+                                            if x_btn.hovered() || x_btn.clicked() {
+                                                interacted = true;
+                                            }
+                                            if x_btn.clicked() {
+                                                close_translate = true;
+                                            }
+                                        },
                                     );
-                                    for (code, lbl) in [("vi", "VI"), ("en", "EN"), ("ja", "JA")] {
-                                        let active_lang = self.translate_target_lang == code;
-                                        let btn = if active_lang {
-                                            primary_button(ui, lbl)
-                                        } else {
-                                            secondary_button(ui, lbl)
-                                        };
-                                        if btn.hovered() || btn.clicked() {
-                                            interacted = true;
-                                        }
-                                        if btn.clicked() && !active_lang {
-                                            switch_target = Some(code.to_string());
-                                        }
-                                    }
-                                    let merge_lbl = tr("¶ Merge", "¶ Gộp câu");
+                                });
+
+                                // Subtle horizontal hairline divider
+                                ui.add_space(5.0);
+                                let div_rect = ui.allocate_space(egui::vec2(ui.available_width(), 1.0)).1;
+                                ui.painter().line_segment(
+                                    [div_rect.left_center(), div_rect.right_center()],
+                                    Stroke::new(
+                                        1.0_f32,
+                                        Color32::from_rgba_unmultiplied(148, 163, 184, 38),
+                                    ),
+                                );
+                                ui.add_space(5.0);
+
+                                // Row 2: View controls (left) & Copy Text / Copy Translated Image actions (right)
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = egui::vec2(5.0, 4.0);
+                                    let merge_lbl = t("screenshot.merge");
                                     let merge_btn = if self.translate_merge_sentences {
                                         primary_button(ui, merge_lbl)
                                     } else {
                                         secondary_button(ui, merge_lbl)
                                     }
-                                    .on_hover_text(tr(
-                                        "Merge wrapped lines into full sentences for better paragraph accuracy",
-                                        "Gộp các dòng bị ngắt câu thành câu hoàn chỉnh khi dịch đoạn dài",
-                                    ));
+                                    .on_hover_text(t("screenshot.merge_wrapped_lines_full_sentences"));
                                     if merge_btn.hovered() || merge_btn.clicked() {
                                         interacted = true;
                                     }
@@ -2610,20 +2671,14 @@ impl ScreenshotSlotUi {
                                         toggle_merge_sentences = true;
                                     }
                                     if self.translate_overlay_mode {
-                                        let minus_btn = secondary_button(ui, "A-").on_hover_text(tr(
-                                            "Decrease in-place font size",
-                                            "Thu nhỏ cỡ chữ dịch tại chỗ",
-                                        ));
+                                        let minus_btn = secondary_button(ui, "A-").on_hover_text(t("screenshot.decrease_place_font_size"));
                                         if minus_btn.hovered() || minus_btn.clicked() {
                                             interacted = true;
                                         }
                                         if minus_btn.clicked() {
                                             font_delta = -0.1_f32;
                                         }
-                                        let plus_btn = secondary_button(ui, "A+").on_hover_text(tr(
-                                            "Increase in-place font size",
-                                            "Tăng cỡ chữ dịch tại chỗ",
-                                        ));
+                                        let plus_btn = secondary_button(ui, "A+").on_hover_text(t("screenshot.increase_place_font_size"));
                                         if plus_btn.hovered() || plus_btn.clicked() {
                                             interacted = true;
                                         }
@@ -2632,11 +2687,8 @@ impl ScreenshotSlotUi {
                                         }
                                         if !self.translate_hidden_blocks.is_empty() {
                                             let show_btn =
-                                                secondary_button(ui, tr("👁 Show all", "👁 Hiện tất cả"))
-                                                    .on_hover_text(tr(
-                                                        "Restore all toggled-off translated lines",
-                                                        "Hiện lại tất cả các dòng dịch đang ẩn",
-                                                    ));
+                                                secondary_button(ui, t("screenshot.show_all"))
+                                                    .on_hover_text(t("screenshot.restore_all_toggled_off_translated"));
                                             if show_btn.hovered() || show_btn.clicked() {
                                                 interacted = true;
                                             }
@@ -2646,30 +2698,38 @@ impl ScreenshotSlotUi {
                                         }
                                     }
                                     let mode_lbl = if self.translate_overlay_mode {
-                                        tr("📄 Panel", "📄 Khung chữ")
+                                        t("screenshot.panel")
                                     } else {
-                                        tr("📌 In-place", "📌 Tại chỗ")
+                                        t("screenshot.place")
                                     };
-                                    let mode_btn = secondary_button(ui, mode_lbl);
+                                    let mode_btn = secondary_button(ui, mode_lbl).on_hover_text(t("screenshot.switch_between_place_overlay_readable"));
                                     if mode_btn.hovered() || mode_btn.clicked() {
                                         interacted = true;
                                     }
                                     if mode_btn.clicked() {
                                         toggle_mode = true;
                                     }
-                                    let cp_btn = secondary_button(ui, tr("📋 Copy", "📋 Copy"));
+
+                                    ui.separator();
+
+                                    let cp_btn = secondary_button(ui, t("screenshot.copy_text"))
+                                        .on_hover_text(t("screenshot.copy_translated_text_clipboard"));
                                     if cp_btn.hovered() || cp_btn.clicked() {
                                         interacted = true;
                                     }
                                     if cp_btn.clicked() {
                                         copy_text = Some(res.full_translated.clone());
                                     }
-                                    let x_btn = danger_button(ui, "✕");
-                                    if x_btn.hovered() || x_btn.clicked() {
+                                    let cp_img_btn = primary_button(
+                                        ui,
+                                        t("screenshot.copy_image"),
+                                    )
+                                    .on_hover_text(t("screenshot.render_current_translated_overlay_boxes"));
+                                    if cp_img_btn.hovered() || cp_img_btn.clicked() {
                                         interacted = true;
                                     }
-                                    if x_btn.clicked() {
-                                        close_translate = true;
+                                    if cp_img_btn.clicked() {
+                                        copy_translated_image = Some(res.clone());
                                     }
                                 });
                                 if !self.translate_overlay_mode {
@@ -2702,10 +2762,7 @@ impl ScreenshotSlotUi {
                                         target_lang,
                                     } => format!(
                                         "{} ({} → {})",
-                                        tr(
-                                            "Apple offline language pack not downloaded yet",
-                                            "Chưa tải gói ngôn ngữ offline của macOS",
-                                        ),
+                                        t("screenshot.apple_offline_language_pack_not"),
                                         source_lang.to_ascii_uppercase(),
                                         target_lang.to_ascii_uppercase()
                                     ),
@@ -2714,10 +2771,7 @@ impl ScreenshotSlotUi {
                                         detail,
                                     } => format!(
                                         "{} (macOS {}): {}",
-                                        tr(
-                                            "Requires macOS 26+ or optional offline add-on",
-                                            "Cần macOS 26+ hoặc tải thêm gói dịch offline",
-                                        ),
+                                        t("screenshot.requires_macos_26_plus_optional"),
                                         macos_major,
                                         detail
                                     ),
@@ -2737,7 +2791,7 @@ impl ScreenshotSlotUi {
                                     ) {
                                         let b = primary_button(
                                             ui,
-                                            tr("Language Settings", "Mở Cài đặt Ngôn ngữ"),
+                                            t("screenshot.language_settings"),
                                         );
                                         if b.hovered() || b.clicked() {
                                             interacted = true;
@@ -2751,7 +2805,7 @@ impl ScreenshotSlotUi {
                                     ) {
                                         let b = primary_button(
                                             ui,
-                                            tr("Open Add-on Settings", "Tải thêm gói Offline"),
+                                            t("screenshot.open_add_settings"),
                                         );
                                         if b.hovered() || b.clicked() {
                                             interacted = true;
@@ -2762,7 +2816,7 @@ impl ScreenshotSlotUi {
                                     }
                                     let skip_b = secondary_button(
                                         ui,
-                                        tr("Skip Feature", "Bỏ qua tính năng"),
+                                        t("common.skip_feature"),
                                     );
                                     if skip_b.hovered() || skip_b.clicked() {
                                         interacted = true;
@@ -2818,10 +2872,31 @@ impl ScreenshotSlotUi {
             std::thread::spawn(move || {
                 let _ = core_clipboard::copy_text_to_clipboard(&txt);
                 let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
-                    title: tr("Translation Copied", "Đã copy bản dịch").to_string(),
+                    title: t("screenshot.translation_copied").to_string(),
                     body: preview,
                 });
             });
+        }
+        if let Some(tr_res) = copy_translated_image {
+            let png_opt = self.rasterize_translated_png(ctx, screen_rect, sel, &tr_res);
+            self.clear_selection();
+            let _ = proxy.send_event(AppUserEvent::HideScreenshotOverlay);
+            if let Some(bytes) = png_opt {
+                let proxy_bg = proxy.clone();
+                let body_msg = format!(
+                    "{} → {}",
+                    Self::compact_lang_tag(&tr_res.source_lang),
+                    Self::compact_lang_tag(&tr_res.target_lang)
+                );
+                std::thread::spawn(move || {
+                    let _ = core_clipboard::copy_png_bytes_to_clipboard(&bytes);
+                    let _ = proxy_bg.send_event(AppUserEvent::NotifyUser {
+                        title: t("screenshot.translated_image_copied").to_string(),
+                        body: body_msg,
+                    });
+                });
+            }
+            return (Some(actual_rect), true);
         }
         if open_lang_settings {
             core_display::open_macos_translation_language_settings();
@@ -2895,6 +2970,83 @@ impl ScreenshotSlotUi {
     /// Crop `self.raw_rgba` to `sel` at Retina pixel resolution, rasterize all annotations onto it,
     /// and encode to PNG via CoreGraphics `encode_rgba8_to_png`.
     fn rasterize_cropped_png(&self, sel: Rect) -> Option<Vec<u8>> {
+        let (cropped, cw, ch, _, _) = self.rasterize_cropped_rgba(sel)?;
+        encode_rgba8_to_png(cw, ch, &cropped)
+    }
+
+    /// Crop `self.raw_rgba` to `sel` at Retina pixel resolution and rasterize visible live-translation
+    /// overlay boxes (`!self.translate_hidden_blocks.contains(&orig_idx)`) onto it as a shareable PNG.
+    fn rasterize_translated_png(
+        &self,
+        ctx: &egui::Context,
+        screen_rect: Rect,
+        sel: Rect,
+        res: &core_display::LiveTranslationResult,
+    ) -> Option<Vec<u8>> {
+        let overlays = self.compute_live_translate_overlays(ctx, screen_rect, sel, res);
+        let mut export_sel = sel;
+        for (ov, _) in &overlays {
+            if !self.translate_hidden_blocks.contains(&ov.orig_idx) {
+                export_sel.max.y = export_sel
+                    .max
+                    .y
+                    .max((ov.rect.max.y + 4.0).min(screen_rect.bottom()));
+            }
+        }
+        let (mut cropped, cw, ch, sx, sy) = self.rasterize_cropped_rgba(export_sel)?;
+        let radius = (4.0 * sx).max(3.0);
+        let pad_x = 4.0 * sx;
+        let pad_y = 2.0 * sy;
+        for (ov, _) in overlays {
+            if self.translate_hidden_blocks.contains(&ov.orig_idx) {
+                continue;
+            }
+            let rx = (ov.rect.min.x - export_sel.min.x) * sx;
+            let ry = (ov.rect.min.y - export_sel.min.y) * sy;
+            let rw = ov.rect.width() * sx;
+            let rh = ov.rect.height() * sy;
+            fill_rounded_rect_rgba8(
+                &mut cropped,
+                cw,
+                ch,
+                rx,
+                ry,
+                rw,
+                rh,
+                radius,
+                [15, 23, 42, 238],
+            );
+            stroke_rounded_rect_rgba8(
+                &mut cropped,
+                cw,
+                ch,
+                rx,
+                ry,
+                rw,
+                rh,
+                radius,
+                [59, 130, 246, 185],
+            );
+            let text_joined = ov.lines.join("\n");
+            let font_px = (ov.font_sz * sy).max(10.0);
+            let _ = draw_text_rgba8(
+                &mut cropped,
+                cw,
+                ch,
+                rx + pad_x,
+                ry + pad_y,
+                &text_joined,
+                font_px,
+                255,
+                255,
+                255,
+                255,
+            );
+        }
+        encode_rgba8_to_png(cw, ch, &cropped)
+    }
+
+    fn rasterize_cropped_rgba(&self, sel: Rect) -> Option<(Vec<u8>, usize, usize, f32, f32)> {
         if self.pixel_w == 0 || self.pixel_h == 0 || self.raw_rgba.is_empty() {
             return None;
         }
@@ -3071,7 +3223,124 @@ impl ScreenshotSlotUi {
             }
         }
 
-        encode_rgba8_to_png(cw, ch, &cropped)
+        Some((cropped, cw, ch, sx, sy))
+    }
+}
+
+fn blend_pixel_rgba8(rgba: &mut [u8], w: usize, h: usize, px: isize, py: isize, src: [u8; 4]) {
+    if px < 0 || py < 0 || (px as usize) >= w || (py as usize) >= h || src[3] == 0 {
+        return;
+    }
+    let idx = (py as usize * w + px as usize) * 4;
+    let a = src[3] as u32;
+    let inv = 255 - a;
+    rgba[idx] = ((src[0] as u32 * a + rgba[idx] as u32 * inv) / 255) as u8;
+    rgba[idx + 1] = ((src[1] as u32 * a + rgba[idx + 1] as u32 * inv) / 255) as u8;
+    rgba[idx + 2] = ((src[2] as u32 * a + rgba[idx + 2] as u32 * inv) / 255) as u8;
+    rgba[idx + 3] = rgba[idx + 3].max(src[3]);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_rounded_rect_rgba8(
+    rgba: &mut [u8],
+    w: usize,
+    h: usize,
+    rx: f32,
+    ry: f32,
+    rw: f32,
+    rh: f32,
+    radius: f32,
+    color: [u8; 4],
+) {
+    if rw <= 0.0 || rh <= 0.0 {
+        return;
+    }
+    let r = radius.min(rw * 0.5).min(rh * 0.5).max(0.0);
+    let x0 = (rx.floor() as isize).max(0);
+    let y0 = (ry.floor() as isize).max(0);
+    let x1 = ((rx + rw).ceil() as isize).min(w as isize);
+    let y1 = ((ry + rh).ceil() as isize).min(h as isize);
+    let inner_x0 = rx + r;
+    let inner_x1 = rx + rw - r;
+    let inner_y0 = ry + r;
+    let inner_y1 = ry + rh - r;
+    let r_sq = r * r;
+
+    for py in y0..y1 {
+        let cy = py as f32 + 0.5;
+        for px in x0..x1 {
+            let cx = px as f32 + 0.5;
+            let dx = if cx < inner_x0 {
+                inner_x0 - cx
+            } else if cx > inner_x1 {
+                cx - inner_x1
+            } else {
+                0.0
+            };
+            let dy = if cy < inner_y0 {
+                inner_y0 - cy
+            } else if cy > inner_y1 {
+                cy - inner_y1
+            } else {
+                0.0
+            };
+            if dx * dx + dy * dy <= r_sq {
+                blend_pixel_rgba8(rgba, w, h, px, py, color);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stroke_rounded_rect_rgba8(
+    rgba: &mut [u8],
+    w: usize,
+    h: usize,
+    rx: f32,
+    ry: f32,
+    rw: f32,
+    rh: f32,
+    radius: f32,
+    color: [u8; 4],
+) {
+    if rw <= 2.0 || rh <= 2.0 {
+        return;
+    }
+    let r = radius.min(rw * 0.5).min(rh * 0.5).max(0.0);
+    let r_outer_sq = r * r;
+    let r_inner = (r - 1.2).max(0.0);
+    let r_inner_sq = r_inner * r_inner;
+    let x0 = (rx.floor() as isize).max(0);
+    let y0 = (ry.floor() as isize).max(0);
+    let x1 = ((rx + rw).ceil() as isize).min(w as isize);
+    let y1 = ((ry + rh).ceil() as isize).min(h as isize);
+    let inner_x0 = rx + r;
+    let inner_x1 = rx + rw - r;
+    let inner_y0 = ry + r;
+    let inner_y1 = ry + rh - r;
+
+    for py in y0..y1 {
+        let cy = py as f32 + 0.5;
+        for px in x0..x1 {
+            let cx = px as f32 + 0.5;
+            let in_top_band = cy >= ry && cy < ry + 1.2 && cx >= inner_x0 && cx <= inner_x1;
+            let in_bot_band =
+                cy <= ry + rh && cy > ry + rh - 1.2 && cx >= inner_x0 && cx <= inner_x1;
+            let in_left_band = cx >= rx && cx < rx + 1.2 && cy >= inner_y0 && cy <= inner_y1;
+            let in_right_band =
+                cx <= rx + rw && cx > rx + rw - 1.2 && cy >= inner_y0 && cy <= inner_y1;
+            let in_corner_ring = if (cx < inner_x0 || cx > inner_x1) && (cy < inner_y0 || cy > inner_y1) {
+                let dx = if cx < inner_x0 { inner_x0 - cx } else { cx - inner_x1 };
+                let dy = if cy < inner_y0 { inner_y0 - cy } else { cy - inner_y1 };
+                let d2 = dx * dx + dy * dy;
+                d2 <= r_outer_sq && d2 >= r_inner_sq
+            } else {
+                false
+            };
+            if in_top_band || in_bot_band || in_left_band || in_right_band || in_corner_ring {
+                blend_pixel_rgba8(rgba, w, h, px, py, color);
+            }
+        }
     }
 }
 
@@ -3530,5 +3799,82 @@ mod tests {
         assert!(slot.translate_result_cache.lock().unwrap().is_empty());
         assert!(slot.cached_ocr_blocks.lock().unwrap().is_none());
         assert!(slot.translate_hidden_blocks.is_empty());
+    }
+
+    #[test]
+    fn test_rasterize_translated_png_draws_visible_and_skips_hidden_blocks() {
+        let mut slot = ScreenshotSlotUi::new(0);
+        slot.logical_w = 400.0;
+        slot.logical_h = 200.0;
+        slot.pixel_w = 400;
+        slot.pixel_h = 200;
+        slot.raw_rgba = vec![255u8; 400 * 200 * 4];
+        let sel = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 200.0));
+        let screen_rect = sel;
+        slot.selection = Some(sel);
+        slot.translate_hidden_blocks.insert(1);
+
+        let res = core_display::LiveTranslationResult {
+            source_lang: "en".to_string(),
+            target_lang: "vi".to_string(),
+            engine: "apple_translation".to_string(),
+            blocks: vec![
+                core_display::TranslatedBlock {
+                    original: "Open settings".to_string(),
+                    translated: "Mở cài đặt".to_string(),
+                    x: 0.05,
+                    y: 0.10,
+                    w: 0.50,
+                    h: 0.14,
+                },
+                core_display::TranslatedBlock {
+                    original: "Hidden line".to_string(),
+                    translated: "Dòng bị ẩn".to_string(),
+                    x: 0.05,
+                    y: 0.55,
+                    w: 0.50,
+                    h: 0.14,
+                },
+            ],
+            full_original: "Open settings\nHidden line".to_string(),
+            full_translated: "Mở cài đặt\nDòng bị ẩn".to_string(),
+        };
+
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::gpu_ui::load_macos_vietnamese_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+
+        let png = slot
+            .rasterize_translated_png(&ctx, screen_rect, sel, &res)
+            .expect("rasterize_translated_png should produce valid PNG");
+        let (out_w, out_h, out_rgba) =
+            core_display::decode_png_bytes_to_rgba8(&png).expect("decode translated PNG");
+        assert_eq!((out_w, out_h), (400, 200));
+
+        // Visible block 0 (x=22..180, y=22..44) should contain dark slate background AND white glyph pixels
+        let mut saw_dark_box = false;
+        let mut saw_light_text = false;
+        for py in 22..44 {
+            for px in 22..180 {
+                let idx = (py * out_w + px) * 4;
+                let (r, g, b) = (out_rgba[idx], out_rgba[idx + 1], out_rgba[idx + 2]);
+                if r < 50 && g < 55 && b < 75 {
+                    saw_dark_box = true;
+                }
+                if r > 180 && g > 180 && b > 180 && r < 255 {
+                    saw_light_text = true;
+                }
+            }
+        }
+        assert!(saw_dark_box, "Expected dark slate overlay background in visible block 0");
+        assert!(saw_light_text, "Expected white text glyph pixels rendered inside visible block 0");
+
+        // Hidden block 1 (around x=40, y=124) should remain untouched white background
+        let idx1 = (124 * out_w + 40) * 4;
+        assert_eq!(
+            &out_rgba[idx1..idx1 + 4],
+            &[255, 255, 255, 255],
+            "Expected hidden block 1 to remain unrendered over white background"
+        );
     }
 }

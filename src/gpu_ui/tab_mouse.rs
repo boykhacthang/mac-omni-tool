@@ -6,7 +6,7 @@ use crate::gpu_ui::{
     secondary_button, setting_row_split, sub_card_frame, thin_divider, toggle_switch,
 };
 use crate::i18n::{
-    tr, translate_chord_action, translate_mouse_action, translate_single_space_fallback,
+    t, translate_chord_action, translate_mouse_action, translate_single_space_fallback,
     CHORD_ACTION_OPTIONS, MOUSE_ACTION_OPTIONS, SINGLE_SPACE_FALLBACK_OPTIONS,
 };
 use egui::{Color32, ComboBox, FontId, Margin, RichText, Rounding, ScrollArea, Stroke};
@@ -34,23 +34,20 @@ impl DashboardState {
                 if self.input_cfg.external_mouse_enabled {
                     badge_pill(
                         ui,
-                        tr("✨ Mouse Optimization ON", "✨ Đang bật tối ưu Chuột rời"),
+                        t("mouse.mouse_optimization"),
                         p.success,
                         p.success_soft,
                     );
                 } else {
                     badge_pill(
                         ui,
-                        tr("⚪ Mouse Optimization OFF", "⚪ Đang tắt Chuột rời"),
+                        t("mouse.mouse_optimization_off"),
                         p.warning,
                         p.warning_soft,
                     );
                 }
-                if secondary_button(ui, tr("🔄 Refresh Apps", "🔄 Làm mới App"))
-                    .on_hover_text(tr(
-                        "Refresh running apps & macOS Desktop Spaces count",
-                        "Làm mới danh sách ứng dụng đang chạy & số lượng Desktop",
-                    ))
+                if secondary_button(ui, t("mouse.refresh_apps"))
+                    .on_hover_text(t("mouse.refresh_running_apps_macos_desktop"))
                     .clicked()
                 {
                     self.running_apps = core_input::list_running_gui_apps();
@@ -60,17 +57,11 @@ impl DashboardState {
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr(
-                        "External Mouse & 120Hz Smooth Scroll",
-                        "Chuột rời & Cuộn mượt 120Hz",
-                    ))
+                    RichText::new(t("mouse.external_mouse_120hz_smooth_scroll"))
                     .size(16.5)
                     .strong()
                     .color(p.text_primary),
-                    tr(
-                        "Optimize Logitech, Razer, Microsoft & gaming mice on macOS: independent reverse scroll, 120Hz smooth inertia, and per-app button actions without affecting MacBook Trackpad.",
-                        "Tối ưu hóa toàn diện cho chuột Logitech, Razer, Microsoft và chuột Gaming trên macOS: Đảo chiều cuộn độc lập (không ảnh hưởng Trackpad), nội suy cuộn mượt 120Hz và gán nút phụ theo từng ứng dụng.",
-                    ),
+                    t("mouse.optimize_external_gaming_mice_macos"),
                 );
             },
         );
@@ -98,10 +89,7 @@ impl DashboardState {
                 if show_diagram_hint {
                     badge_pill(
                         ui,
-                        tr(
-                            "Click diagram button to inspect",
-                            "Nhấp nút trên sơ đồ để kiểm tra",
-                        ),
+                        t("mouse.click_diagram_button_inspect"),
                         p.text_secondary,
                         p.bg_input,
                     );
@@ -113,10 +101,7 @@ impl DashboardState {
                         if pill_tab_button(
                             ui,
                             self.mouse_subtab == MouseSubTab::Buttons,
-                            tr(
-                                "🎯 Buttons & Reverse Scroll",
-                                "🎯 Nút bấm & Đảo chiều cuộn",
-                            ),
+                            t("mouse.buttons_reverse_scroll"),
                         )
                         .clicked()
                         {
@@ -125,10 +110,7 @@ impl DashboardState {
                         if pill_tab_button(
                             ui,
                             self.mouse_subtab == MouseSubTab::SmoothScroll,
-                            tr(
-                                "🌊 120Hz Smooth Scroll Tuning",
-                                "🌊 Tinh chỉnh Cuộn mượt 120Hz",
-                            ),
+                            t("mouse.k_120hz_smooth_scroll_tuning"),
                         )
                         .clicked()
                         {
@@ -178,7 +160,7 @@ impl DashboardState {
                             cfg_changed = true;
                         }
                         ui.label(
-                            RichText::new(tr("Enable Side Buttons", "Bật gán nút phụ"))
+                            RichText::new(t("mouse.enable_side_buttons"))
                                 .size(12.0)
                                 .strong()
                                 .color(p.text_secondary),
@@ -187,17 +169,11 @@ impl DashboardState {
                     |ui| {
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "🎯 Side & Middle Mouse Button Actions (Per-App)",
-                                "🎯 Gán hành động cho Nút phụ Chuột (Theo từng App)",
-                            ))
+                            RichText::new(t("mouse.side_middle_mouse_button_actions"))
                             .size(14.0)
                             .strong()
                             .color(p.text_primary),
-                            tr(
-                                "Click any button on the 5-button mouse diagram on the left to inspect or test it. Configure default actions or add per-application profiles on the right.",
-                                "Nhấp vào từng nút trên sơ đồ chuột 5 nút bên trái để xem nhanh. Mặc định Nút Hông chuyển Desktop trái/phải; riêng trong trình duyệt (Chrome) tự động giữ chức năng Tiến/Lùi trang.",
-                            ),
+                            t("mouse.click_any_button_5_button"),
                         );
                     },
                 );
@@ -279,32 +255,20 @@ impl DashboardState {
                         |ui| {
                             label_with_tip(
                                 ui,
-                                RichText::new(tr(
-                                    "🌊 120Hz Smooth Scroll Engine & Presets",
-                                    "🌊 Bộ nội suy Cuộn mượt 120Hz (Smooth Scroll Engine)",
-                                ))
+                                RichText::new(t("mouse.k_120hz_smooth_scroll_engine_presets"))
                                 .size(14.0)
                                 .strong(),
-                                tr(
-                                    "Customize step distance, glide duration, and acceleration curve for external mouse wheels.",
-                                    "Tùy chỉnh tốc độ, độ trượt quán tính (inertia) và gia tốc cho con lăn chuột rời.",
-                                ),
+                                t("mouse.customize_step_distance_glide_duration"),
                             );
                         },
                     );
                 } else {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "🌊 120Hz Smooth Scroll Engine & Presets",
-                            "🌊 Bộ nội suy Cuộn mượt 120Hz (Smooth Scroll Engine)",
-                        ))
+                        RichText::new(t("mouse.k_120hz_smooth_scroll_engine_presets"))
                         .size(14.0)
                         .strong(),
-                        tr(
-                            "Customize step distance, glide duration, and acceleration curve for external mouse wheels.",
-                            "Tùy chỉnh tốc độ, độ trượt quán tính (inertia) và gia tốc cho con lăn chuột rời.",
-                        ),
+                        t("mouse.customize_step_distance_glide_duration"),
                     );
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -334,10 +298,7 @@ impl DashboardState {
                     }
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Hold Shift + Vertical Wheel = Horizontal Scroll",
-                            "Giữ phím Shift + Con lăn dọc = Cuộn ngang (Excel, Figma, Code...)",
-                        ))
+                        RichText::new(t("mouse.hold_shift_plus_vertical_wheel"))
                         .size(12.5)
                         .strong(),
                         "",
@@ -357,10 +318,7 @@ impl DashboardState {
                     ui,
                     |ui| {
                         ui.label(
-                            RichText::new(tr(
-                                "Place cursor below and roll mouse wheel",
-                                "Đặt con trỏ vào khung dưới và lăn chuột",
-                            ))
+                            RichText::new(t("mouse.place_cursor_below_roll_mouse"))
                             .size(11.0)
                             .color(p.text_muted),
                         );
@@ -368,10 +326,7 @@ impl DashboardState {
                     |ui| {
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "⚡ Smooth Scroll Test Playground",
-                                "⚡ Khu vực Cuộn thử nghiệm (Scroll Test Playground)",
-                            ))
+                            RichText::new(t("mouse.smooth_scroll_test_playground"))
                             .size(13.5)
                             .strong(),
                             "",
@@ -403,10 +358,7 @@ impl DashboardState {
                                         );
                                         label_with_tip(
                                             ui,
-                                            RichText::new(tr(
-                                                "120Hz Smooth Scroll test line — roll your mouse wheel to feel the fluid inertia",
-                                                "Dòng thử nghiệm Cuộn mượt 120Hz — lăn bánh xe chuột để cảm nhận độ mượt",
-                                            ))
+                                            RichText::new(t("mouse.k_120hz_smooth_scroll_test_line"))
                                             .size(12.0),
                                             "",
                                         );
@@ -433,25 +385,16 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "🖱 External Mouse (Master)",
-                            "🖱 Tối ưu Chuột rời (Master)",
-                        ))
+                        RichText::new(t("mouse.external_mouse_master"))
                         .size(12.5)
                         .strong()
                         .color(p.text_primary),
-                        tr(
-                            "Master switch for all side/middle button remapping and mouse scroll enhancements.",
-                            "Công tắc tổng bật/tắt toàn bộ tính năng tối ưu hóa nút phụ và cuộn chuột rời.",
-                        ),
+                        t("mouse.master_switch_all_side_middle"),
                     );
                 },
             );
             ui.label(
-                RichText::new(tr(
-                    "Enable/disable all external mouse features",
-                    "Bật/tắt toàn bộ tính năng chuột rời",
-                ))
+                RichText::new(t("mouse.enable_disable_all_external_mouse"))
                 .size(11.0)
                 .color(p.text_secondary),
             );
@@ -473,14 +416,14 @@ impl DashboardState {
                         if self.input_cfg.invert_external_mouse_scroll {
                             badge_pill(
                                 ui,
-                                tr("Reversed", "Đã đảo chiều"),
+                                t("mouse.reversed"),
                                 p.success,
                                 p.success_soft,
                             );
                         } else {
                             badge_pill(
                                 ui,
-                                tr("Default", "Mặc định"),
+                                t("mouse.default"),
                                 p.text_secondary,
                                 p.bg_input,
                             );
@@ -490,10 +433,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "🔄 Reverse Mouse Scroll",
-                            "🔄 Đảo chiều cuộn Chuột rời",
-                        ))
+                        RichText::new(t("mouse.reverse_mouse_scroll"))
                         .size(12.5)
                         .strong()
                         .color(p.text_primary),
@@ -502,10 +442,7 @@ impl DashboardState {
                 },
             );
             ui.label(
-                RichText::new(tr(
-                    "MacBook Trackpad always keeps natural direction",
-                    "Trackpad MacBook luôn giữ nguyên chiều tự nhiên",
-                ))
+                RichText::new(t("mouse.macbook_trackpad_always_keeps_natural"))
                 .size(11.0)
                 .color(p.text_secondary),
             );
@@ -526,14 +463,14 @@ impl DashboardState {
                         if self.input_cfg.smooth_scroll_enabled {
                             badge_pill(ui, "120Hz", p.success, p.success_soft);
                         } else {
-                            badge_pill(ui, tr("Off", "Tắt"), p.text_secondary, p.bg_input);
+                            badge_pill(ui, t("mouse.off"), p.text_secondary, p.bg_input);
                         }
                     }
                 },
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr("🌊 120Hz Smooth Scroll", "🌊 Cuộn mượt 120Hz"))
+                        RichText::new(t("mouse.k_120hz_smooth_scroll_2"))
                             .size(12.5)
                             .strong()
                             .color(p.text_primary),
@@ -542,10 +479,7 @@ impl DashboardState {
                 },
             );
             ui.label(
-                RichText::new(tr(
-                    "120fps fluid inertia for notched mouse wheels",
-                    "Nội suy quán tính 120fps cho con lăn chuột rời",
-                ))
+                RichText::new(t("mouse.k_120fps_fluid_inertia_notched_mouse"))
                 .size(11.0)
                 .color(p.text_secondary),
             );
@@ -566,14 +500,14 @@ impl DashboardState {
                 ui,
                 |ui| {
                     ui.label(
-                        RichText::new(tr("Click button", "Nhấp nút để chọn"))
+                        RichText::new(t("mouse.click_button"))
                             .size(10.0)
                             .color(p.text_muted),
                     );
                 },
                 |ui| {
                     ui.label(
-                        RichText::new(tr("Button Map", "Sơ đồ nút"))
+                        RichText::new(t("mouse.button_map"))
                             .size(11.0)
                             .strong()
                             .color(p.text_secondary),
@@ -591,35 +525,26 @@ impl DashboardState {
 
             let (btn_title, btn_act_key, btn_act_label) = match self.mouse_selected_btn.as_str() {
                 "back" => (
-                    tr("Side Back (Mouse 4)", "Nút Hông Sau (Mouse 4 — Back)"),
+                    t("mouse.side_back_mouse_4"),
                     back_act.to_string(),
                     translate_mouse_action(back_act),
                 ),
                 "middle" => (
-                    tr(
-                        "Middle Wheel (Mouse 3)",
-                        "Nút Giữa (Mouse 3 — Middle Click)",
-                    ),
+                    t("mouse.middle_wheel_mouse_3"),
                     mid_act.to_string(),
                     translate_mouse_action(mid_act),
                 ),
                 "chord" => (
-                    tr(
-                        "Left + Right (L+R Chord)",
-                        "Chuột Trái + Phải (L+R Chord)",
-                    ),
+                    t("mouse.left_plus_right_l_plus"),
                     self.input_cfg.mouse_chord_action.clone(),
                     if self.input_cfg.mouse_chord_enabled {
                         translate_chord_action(&self.input_cfg.mouse_chord_action)
                     } else {
-                        tr("🚫 Disabled", "🚫 Đang tắt")
+                        t("mouse.disabled")
                     },
                 ),
                 _ => (
-                    tr(
-                        "Side Forward (Mouse 5)",
-                        "Nút Hông Trước (Mouse 5 — Forward)",
-                    ),
+                    t("mouse.side_forward_mouse_5"),
                     fwd_act.to_string(),
                     translate_mouse_action(fwd_act),
                 ),
@@ -652,7 +577,7 @@ impl DashboardState {
                         .add_sized(
                             [btn_w, 24.0],
                             egui::Button::new(
-                                RichText::new(tr("▶ Test This Action", "▶ Thử hành động này"))
+                                RichText::new(t("mouse.test_action"))
                                     .size(11.0)
                                     .strong()
                                     .color(p.text_primary),
@@ -686,7 +611,7 @@ impl DashboardState {
             setting_row_split(
                 ui,
                 |ui| {
-                    if secondary_button(ui, tr("➕ Choose App...", "➕ Chọn App...")).clicked() {
+                    if secondary_button(ui, t("mouse.choose_app")).clicked() {
                         self.installed_gui_apps = core_input::list_installed_gui_apps();
                         self.app_picker_filter.clear();
                         self.show_app_picker_modal = true;
@@ -696,7 +621,7 @@ impl DashboardState {
                         ComboBox::from_id_salt("mouse_quick_add_running_combo")
                             .width(quick_combo_w)
                             .truncate()
-                            .selected_text(tr("+ Running App...", "+ App đang chạy..."))
+                            .selected_text(t("mouse.plus_running_app"))
                             .show_ui(ui, |ui| {
                                 ui.set_min_width(250.0);
                                 let running = self.running_apps.clone();
@@ -723,10 +648,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "1. Select Application for Mouse Button Rules",
-                            "1. Chọn Ứng dụng cần cấu hình nút chuột",
-                        ))
+                        RichText::new(t("mouse.k_1_select_application_mouse_button"))
                         .size(12.0)
                         .strong()
                         .color(p.text_primary),
@@ -742,7 +664,7 @@ impl DashboardState {
                 if profile_pill_button(
                     ui,
                     self.mouse_selected_profile == "global",
-                    tr("🌐 Default (All Apps)", "🌐 Mặc định (Mọi App)"),
+                    t("mouse.default_all_apps"),
                 )
                 .clicked()
                 {
@@ -776,7 +698,7 @@ impl DashboardState {
                     |ui| {
                         badge_pill(
                             ui,
-                            tr("Auto Desktop Switch", "Tự động chuyển Desktop"),
+                            t("mouse.auto_desktop_switch"),
                             p.success,
                             p.success_soft,
                         );
@@ -784,17 +706,11 @@ impl DashboardState {
                     |ui| {
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "🌐 Default Rules (Applied to Finder & Other Apps)",
-                                "🌐 Quy tắc Mặc định (Áp dụng cho Finder & các App khác)",
-                            ))
+                            RichText::new(t("mouse.default_rules_applied_finder_other"))
                             .size(12.5)
                             .strong()
                             .color(p.text_primary),
-                            tr(
-                                "Default rules apply to all applications that do not have a dedicated profile above.",
-                                "Quy tắc mặc định áp dụng cho mọi ứng dụng không có cấu hình riêng ở danh sách phía trên.",
-                            ),
+                            t("mouse.default_rules_apply_all_applications"),
                         );
                     },
                 );
@@ -837,10 +753,7 @@ impl DashboardState {
                         badge_pill(ui, "Mouse 5", p.accent_text, p.accent_soft);
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "Side Forward Button (Thumb Upper)",
-                                "Nút Hông Trước (Forward / Tiến lên)",
-                            ))
+                            RichText::new(t("mouse.side_forward_button_thumb_upper"))
                             .size(12.5)
                             .strong()
                             .color(if sel_fwd {
@@ -885,10 +798,7 @@ impl DashboardState {
                         badge_pill(ui, "Mouse 4", p.accent_text, p.accent_soft);
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "Side Back Button (Thumb Lower)",
-                                "Nút Hông Sau (Back / Trở về)",
-                            ))
+                            RichText::new(t("mouse.side_back_button_thumb_lower"))
                             .size(12.5)
                             .strong()
                             .color(if sel_back {
@@ -933,10 +843,7 @@ impl DashboardState {
                         badge_pill(ui, "Mouse 3", p.success, p.success_soft);
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "Middle Button (Scroll Wheel Click)",
-                                "Nút Giữa (Nhấn con lăn / Middle Click)",
-                            ))
+                            RichText::new(t("mouse.middle_button_scroll_wheel_click"))
                             .size(12.5)
                             .strong()
                             .color(if sel_mid {
@@ -980,17 +887,11 @@ impl DashboardState {
                         badge_pill(ui, "Spaces", p.warning, p.warning_soft);
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "When Only 1 Desktop (Space) Exists",
-                                "Khi chỉ có 1 Desktop (Space) duy nhất",
-                            ))
+                            RichText::new(t("mouse.when_only_1_desktop_space"))
                             .size(12.5)
                             .strong()
                             .color(p.text_primary),
-                            tr(
-                                "Choose what happens when a button is set to switch Desktops, but macOS currently has only 1 Desktop open.",
-                                "Chọn hành vi khi nút chuột được gán chuyển Desktop nhưng hiện tại macOS chỉ mở 1 Desktop duy nhất.",
-                            ),
+                            t("mouse.choose_what_happens_when_button"),
                         );
                     },
                 );
@@ -1031,10 +932,7 @@ impl DashboardState {
                         badge_pill(ui, "L + R", p.accent_text, p.accent_soft);
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "Left + Right Simultaneous Click (Chord)",
-                                "Nhấn Chuột Trái + Phải cùng lúc (Chord)",
-                            ))
+                            RichText::new(t("mouse.left_plus_right_simultaneous_click"))
                             .size(12.5)
                             .strong()
                             .color(if sel_chord {
@@ -1061,10 +959,7 @@ impl DashboardState {
                     ui,
                     |ui| {
                         if danger_button(ui, "🗑")
-                            .on_hover_text(tr(
-                                "Remove this app profile",
-                                "Xóa cấu hình riêng của App này",
-                            ))
+                            .on_hover_text(t("mouse.remove_app_profile"))
                             .clicked()
                         {
                             *remove_bundle = Some(bundle_id_disp.clone());
@@ -1073,10 +968,7 @@ impl DashboardState {
                             *cfg_changed = true;
                         }
                         ui.label(
-                            RichText::new(tr(
-                                "Enable for this App",
-                                "Áp dụng riêng cho App này",
-                            ))
+                            RichText::new(t("mouse.enable_app"))
                             .size(11.5)
                             .strong()
                             .color(p.text_secondary),
@@ -1132,7 +1024,7 @@ impl DashboardState {
                             ui,
                             RichText::new(format!(
                                 "{} {}",
-                                tr("Side Forward Button in", "Nút Hông Trước (Forward) khi dùng"),
+                                t("mouse.side_forward_button"),
                                 app_name_disp
                             ))
                             .size(12.5)
@@ -1176,7 +1068,7 @@ impl DashboardState {
                             ui,
                             RichText::new(format!(
                                 "{} {}",
-                                tr("Side Back Button in", "Nút Hông Sau (Back) khi dùng"),
+                                t("mouse.side_back_button"),
                                 app_name_disp
                             ))
                             .size(12.5)
@@ -1220,7 +1112,7 @@ impl DashboardState {
                             ui,
                             RichText::new(format!(
                                 "{} {}",
-                                tr("Middle Wheel Button in", "Nút Giữa (Middle Click) khi dùng"),
+                                t("mouse.middle_wheel_button"),
                                 app_name_disp
                             ))
                             .size(12.5)
@@ -1238,18 +1130,15 @@ impl DashboardState {
                         let modes = [
                             (
                                 "inherit",
-                                tr("Follow Global Setting", "Theo cài đặt chung (Mặc định)"),
+                                t("mouse.follow_global_setting"),
                             ),
                             (
                                 "on",
-                                tr(
-                                    "Always Enable Smooth Scroll",
-                                    "Luôn Bật cuộn mượt trong App này",
-                                ),
+                                t("mouse.always_enable_smooth_scroll"),
                             ),
                             (
                                 "off",
-                                tr("Disable Smooth Scroll Here", "Tắt cuộn mượt trong App này"),
+                                t("mouse.disable_smooth_scroll_here"),
                             ),
                         ];
                         ComboBox::from_id_salt(("prof_smooth", &bundle_id_disp))
@@ -1284,7 +1173,7 @@ impl DashboardState {
                             ui,
                             RichText::new(format!(
                                 "{} {}",
-                                tr("120Hz Smooth Scroll in", "Cuộn mượt 120Hz cho riêng"),
+                                t("mouse.k_120hz_smooth_scroll"),
                                 app_name_disp
                             ))
                             .size(12.5)
@@ -1298,7 +1187,7 @@ impl DashboardState {
     }
 
     fn render_smooth_scroll_preset_buttons(&mut self, ui: &mut egui::Ui, sc_changed: &mut bool) {
-        if secondary_button(ui, tr("🌊 Silky", "🌊 Siêu mượt")).clicked() {
+        if secondary_button(ui, t("mouse.silky")).clicked() {
             self.input_cfg.scroll_step_px = 55;
             self.input_cfg.scroll_duration_ms = 360;
             self.input_cfg.scroll_acceleration = 1.8;
@@ -1306,7 +1195,7 @@ impl DashboardState {
         }
         if primary_button(
             ui,
-            tr("✨ Balanced (Default)", "✨ Chuẩn Mac (Khuyên dùng)"),
+            t("mouse.balanced_default"),
         )
         .clicked()
         {
@@ -1315,7 +1204,7 @@ impl DashboardState {
             self.input_cfg.scroll_acceleration = 1.6;
             *sc_changed = true;
         }
-        if secondary_button(ui, tr("⚡ Snappy", "⚡ Nhanh & Dứt khoát")).clicked() {
+        if secondary_button(ui, t("mouse.snappy")).clicked() {
             self.input_cfg.scroll_step_px = 50;
             self.input_cfg.scroll_duration_ms = 150;
             self.input_cfg.scroll_acceleration = 1.4;
@@ -1339,7 +1228,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr("📏 Step Distance", "📏 Quãng đường mỗi nấc"))
+                        RichText::new(t("mouse.step_distance"))
                             .size(12.5)
                             .strong(),
                         "",
@@ -1378,7 +1267,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr("⏱ Glide Duration", "⏱ Thời gian lướt"))
+                        RichText::new(t("mouse.glide_duration"))
                             .size(12.5)
                             .strong(),
                         "",
@@ -1417,7 +1306,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr("🚀 Acceleration", "🚀 Hệ số Gia tốc"))
+                        RichText::new(t("mouse.acceleration"))
                             .size(12.5)
                             .strong(),
                         "",

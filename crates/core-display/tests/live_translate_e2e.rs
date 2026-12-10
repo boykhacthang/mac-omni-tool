@@ -128,5 +128,105 @@ fn main() {
         println!("[live_translate_e2e] JA->VI [{}]: {:?} -> {:?}", i, b.original, b.translated);
     }
 
+    // Simplified Chinese (zh-Hans) -> Vietnamese
+    let zh_hans_res = translate_blocks_chunked(
+        vec![block("选择屏幕区域进行实时翻译", 0.1)],
+        "vi",
+        false,
+        4,
+        || false,
+        |_, _, _| {},
+    )
+    .expect("zh-Hans -> vi must succeed");
+    assert_eq!(zh_hans_res.source_lang, "zh-Hans");
+    assert_eq!(zh_hans_res.target_lang, "vi");
+    assert!(!zh_hans_res.blocks[0].translated.trim().is_empty());
+    assert_ne!(zh_hans_res.blocks[0].translated, zh_hans_res.blocks[0].original);
+    println!(
+        "[live_translate_e2e] ZH-Hans->VI: {:?} -> {:?}",
+        zh_hans_res.blocks[0].original, zh_hans_res.blocks[0].translated
+    );
+
+    // Traditional Chinese (zh-Hant) -> Vietnamese
+    let zh_hant_res = translate_blocks_chunked(
+        vec![block("選擇螢幕區域進行即時翻譯", 0.1)],
+        "vi",
+        false,
+        4,
+        || false,
+        |_, _, _| {},
+    )
+    .expect("zh-Hant -> vi must succeed");
+    assert_eq!(zh_hant_res.source_lang, "zh-Hant");
+    assert_eq!(zh_hant_res.target_lang, "vi");
+    assert!(!zh_hant_res.blocks[0].translated.trim().is_empty());
+    assert_ne!(zh_hant_res.blocks[0].translated, zh_hant_res.blocks[0].original);
+    println!(
+        "[live_translate_e2e] ZH-Hant->VI: {:?} -> {:?}",
+        zh_hant_res.blocks[0].original, zh_hant_res.blocks[0].translated
+    );
+
+    // English -> Simplified & Traditional Chinese
+    let en_to_hans = translate_blocks_chunked(
+        vec![block("Open Settings and translate screen", 0.1)],
+        "zh-Hans",
+        false,
+        4,
+        || false,
+        |_, _, _| {},
+    )
+    .expect("en -> zh-Hans must succeed");
+    assert_eq!(en_to_hans.target_lang, "zh-Hans");
+    assert!(!en_to_hans.blocks[0].translated.trim().is_empty());
+    println!("[live_translate_e2e] EN->ZH-Hans: {:?}", en_to_hans.blocks[0].translated);
+
+    let en_to_hant = translate_blocks_chunked(
+        vec![block("Open Settings and translate screen", 0.1)],
+        "zh-Hant",
+        false,
+        4,
+        || false,
+        |_, _, _| {},
+    )
+    .expect("en -> zh-Hant must succeed");
+    assert_eq!(en_to_hant.target_lang, "zh-Hant");
+    assert!(!en_to_hant.blocks[0].translated.trim().is_empty());
+    println!("[live_translate_e2e] EN->ZH-Hant: {:?}", en_to_hant.blocks[0].translated);
+
+    // Simplified <-> Traditional Chinese offline conversion
+    let hans_to_hant = translate_blocks_chunked(
+        vec![block("选择屏幕区域进行翻译", 0.1)],
+        "zh-Hant",
+        false,
+        4,
+        || false,
+        |_, _, _| {},
+    )
+    .expect("zh-Hans -> zh-Hant must succeed");
+    assert_eq!(hans_to_hant.source_lang, "zh-Hans");
+    assert_eq!(hans_to_hant.target_lang, "zh-Hant");
+    assert_ne!(hans_to_hant.blocks[0].translated, hans_to_hant.blocks[0].original);
+    println!(
+        "[live_translate_e2e] ZH-Hans->ZH-Hant: {:?} -> {:?}",
+        hans_to_hant.blocks[0].original, hans_to_hant.blocks[0].translated
+    );
+
+    let hant_to_hans = translate_blocks_chunked(
+        vec![block("選擇螢幕區域進行翻譯", 0.1)],
+        "zh-Hans",
+        false,
+        4,
+        || false,
+        |_, _, _| {},
+    )
+    .expect("zh-Hant -> zh-Hans must succeed");
+    assert_eq!(hant_to_hans.source_lang, "zh-Hant");
+    assert_eq!(hant_to_hans.target_lang, "zh-Hans");
+    assert_ne!(hant_to_hans.blocks[0].translated, hant_to_hans.blocks[0].original);
+    println!(
+        "[live_translate_e2e] ZH-Hant->ZH-Hans: {:?} -> {:?}",
+        hant_to_hans.blocks[0].original, hant_to_hans.blocks[0].translated
+    );
+
     println!("[live_translate_e2e] PASSED");
 }

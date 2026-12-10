@@ -5,7 +5,7 @@ mod tab_cleaner;
 mod tab_mouse;
 mod tab_settings;
 
-use crate::i18n::{is_light_theme, tr};
+use crate::i18n::{is_light_theme, t};
 use egui::{
     Color32, FontData, FontDefinitions, FontFamily, FontId, Margin, Rect, RichText, Rounding,
     Sense, Stroke, Style, Visuals,
@@ -244,6 +244,7 @@ pub fn ensure_cjk_font_if_needed(ctx: &egui::Context, text: &str) {
             fam.push("macos_arial_unicode".to_string());
         }
         ctx.set_fonts(defs);
+        ctx.request_repaint();
     }
 }
 
@@ -625,6 +626,9 @@ impl WindowGpuSurface {
         raw_input.system_theme = None;
         if let Some(vp) = raw_input.viewports.get_mut(&self.egui_ctx.viewport_id()) {
             vp.native_pixels_per_point = Some(scale_factor);
+        }
+        if crate::i18n::current_locale_needs_cjk_font() {
+            ensure_cjk_font_if_needed(&self.egui_ctx, "漢字");
         }
         let full_output = self.egui_ctx.run(raw_input, |ctx| {
             build_ui(ctx);
@@ -1090,7 +1094,7 @@ pub fn path_action_cell(ui: &mut egui::Ui, full_path: &str, include_finder: bool
                         .color(p.text_primary),
                 );
                 ui.label(
-                    RichText::new(tr("Click to copy path", "Nhấn để copy đường dẫn"))
+                    RichText::new(t("ui.click_copy_path"))
                         .size(11.0)
                         .color(p.accent_text),
                 );
@@ -1107,7 +1111,7 @@ pub fn path_action_cell(ui: &mut egui::Ui, full_path: &str, include_finder: bool
             .rounding(Rounding::same(5.0));
         if ui
             .add(copy_btn)
-            .on_hover_text(tr("Copy path", "Copy đường dẫn"))
+            .on_hover_text(t("ui.copy_path"))
             .clicked()
         {
             ui.ctx().copy_text(full_path.to_string());
@@ -1122,7 +1126,7 @@ pub fn path_action_cell(ui: &mut egui::Ui, full_path: &str, include_finder: bool
                     .rounding(Rounding::same(5.0));
             if ui
                 .add(open_btn)
-                .on_hover_text(tr("Reveal in Finder", "Mở trong Finder"))
+                .on_hover_text(t("ui.reveal_finder"))
                 .clicked()
             {
                 let _ = core_cleaner::reveal_in_finder(full_path);
@@ -1141,9 +1145,9 @@ pub fn shortcut_recorder_button(
 ) -> egui::Response {
     let p = palette();
     let text = if is_recording {
-        tr("Press keys... (Esc)", "Nhấn phím... (Esc)").to_string()
+        t("ui.press_keys_esc").to_string()
     } else if shortcut.trim().is_empty() {
-        tr("Assign key...", "Gán phím...").to_string()
+        t("ui.assign_key").to_string()
     } else {
         shortcut.to_string()
     };
@@ -1176,10 +1180,7 @@ pub fn shortcut_recorder_button(
     .stroke(Stroke::new(1.0_f32, border_col))
     .rounding(Rounding::same(6.0))
     .min_size(egui::vec2(92.0, 24.0));
-    ui.add(btn).on_hover_text(tr(
-        "Click to record a new keyboard shortcut (Press Esc to cancel)",
-        "Nhấp vào rồi nhấn tổ hợp phím mới trên bàn phím (Nhấn Esc để hủy)",
-    ))
+    ui.add(btn).on_hover_text(t("ui.click_record_new_keyboard_shortcut"))
 }
 
 /// Custom macOS-style pill toggle switch (`true` / `false`).
@@ -2350,7 +2351,7 @@ pub fn draw_interactive_mouse_diagram(
     ui.painter().text(
         egui::pos2(fwd_rect.left() - 4.0, fwd_rect.center().y),
         egui::Align2::RIGHT_CENTER,
-        tr("Fwd", "Tiến"),
+        t("ui.fwd"),
         FontId::proportional(10.5),
         p.accent_text,
     );
@@ -2385,7 +2386,7 @@ pub fn draw_interactive_mouse_diagram(
     ui.painter().text(
         egui::pos2(back_rect.left() - 4.0, back_rect.center().y),
         egui::Align2::RIGHT_CENTER,
-        tr("Back", "Lùi"),
+        t("ui.back"),
         FontId::proportional(10.5),
         p.accent_text,
     );

@@ -1,9 +1,9 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.0",
   "published_at": "2026-12-10",
-  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-macOS.zip",
-  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-Installer.dmg",
-  "sha256_zip": "1b460a26333017092f92bfd5e2013c964a65326e91beb64526547988a9adea9c",
-  "notes_en": "v2.4.0: Added offline Live Region Translation (Apple Translation per-line streaming, per-session cache, click-to-toggle lines, 2-min idle TTL), fixed multi-monitor Edge Snap with top/bottom halves and native Cocoa Ghost Preview, multi-language Vision OCR, Color Picker, Apple Silicon DDC/CI, Keep Awake, Clipboard privacy/retention, JSON config export/import, fixed Reset Permissions & mandatory SHA-256 updater verification.",
-  "notes_vi": "v2.4.0: Th\u00eam D\u1ecbch v\u00f9ng tr\u1ef1c ti\u1ebfp offline (Apple Translation streaming t\u1eebng d\u00f2ng, cache theo phi\u00ean, click t\u1eebng d\u00f2ng \u1ea9n/hi\u1ec7n, t\u1ef1 gi\u1ea3i ph\u00f3ng RAM sau 2 ph\u00fat), s\u1eeda k\u00e9o m\u00e9p \u0111a m\u00e0n h\u00ecnh + th\u00eam n\u1eeda tr\u00ean/d\u01b0\u1edbi + Ghost Preview Cocoa, OCR \u0111a ng\u00f4n ng\u1eef, Ch\u1ea5m m\u00e0u, DDC/CI, Keep Awake, Clipboard ri\u00eang t\u01b0, Xu\u1ea5t/Nh\u1eadp c\u1ea5u h\u00ecnh, s\u1eeda Reset Quy\u1ec1n & b\u1eaft bu\u1ed9c x\u00e1c th\u1ef1c SHA-256 khi c\u1eadp nh\u1eadt."
+  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip",
+  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-Installer.dmg",
+  "sha256_zip": "9ff2d40e48fbf30a8836fe67f395b4d68e76613c87810b8963d96fa282b5a037",
+  "notes_en": "v2.5.0: Added native Quick Selection Action Bar (Copy, Cut, Paste Plain, Web Search, Maps, Open URL, Word Count/Case tools, instant currency/unit/timezone converter & inline streaming offline Translate), global Paste as Plain Text (Cmd+Shift+Option+V), Simplified & Traditional Chinese translation + Copy Translated Image + 2-row Live Translate HUD, scalable single-file-per-language JSON i18n (auto-discovered via build.rs), and cleaned third-party app names from UI.",
+  "notes_vi": "v2.5.0: Th\u00eam Thanh t\u00e1c v\u1ee5 nhanh khi b\u00f4i \u0111en (Copy, Cut, D\u00e1n thu\u1ea7n, T\u00ecm ki\u1ebfm web, B\u1ea3n \u0111\u1ed3, M\u1edf link, \u0110\u1ebfm t\u1eeb/\u0110\u1ed5i ki\u1ec3u ch\u1eef, \u0110\u1ed5i \u0111\u01a1n v\u1ecb/ti\u1ec1n t\u1ec7/m\u00fai gi\u1edd & D\u1ecbch nhanh offline), D\u00e1n v\u0103n b\u1ea3n thu\u1ea7n to\u00e0n c\u1ee5c (Cmd+Shift+Option+V), h\u1ed7 tr\u1ee3 ti\u1ebfng Trung Gi\u1ea3n th\u1ec3 & Ph\u1ed3n th\u1ec3 + Copy \u1ea3nh \u0111\u00e3 d\u1ecbch + HUD d\u1ecbch 2 h\u00e0ng g\u1ecdn g\u00e0ng, t\u1ed1i \u01b0u \u0111a ng\u00f4n ng\u1eef 1 file JSON/ng\u00f4n ng\u1eef (auto-discovery qua build.rs) v\u00e0 d\u1ecdn s\u1ea1ch t\u00ean app b\u00ean th\u1ee9 ba kh\u1ecfi UI."
 }

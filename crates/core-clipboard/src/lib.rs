@@ -14,7 +14,8 @@ pub use models::{
 };
 pub use pasteboard::{
     activate_clipboard_item, copy_png_bytes_to_clipboard, copy_text_to_clipboard,
-    poll_pasteboard_once, resolve_save_dir, save_png_bytes_to_file, start_clipboard_watcher,
+    poll_pasteboard_once, resolve_save_dir, save_png_bytes_to_file,
+    set_pasteboard_capture_suppressed, start_clipboard_watcher, strip_pasteboard_to_plain_text,
 };
 pub use storage::{
     app_data_dir, clear_unpinned_clipboard_items, db_path, delete_clipboard_item,

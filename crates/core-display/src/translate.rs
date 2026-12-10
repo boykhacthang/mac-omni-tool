@@ -124,13 +124,14 @@ struct SwiftBatchResp {
     translations: Vec<String>,
 }
 
-/// Human-friendly label for ISO 639-1 language code.
+/// Human-friendly label for BCP-47 / ISO 639-1 language code.
 pub fn language_display_name(code: &str) -> &'static str {
     match normalize_lang_code(code).as_str() {
         "vi" => "Tiếng Việt",
         "en" => "English",
         "ja" => "日本語",
-        "zh" => "中文",
+        "zh-Hans" => "中文 (简体)",
+        "zh-Hant" => "中文 (繁體)",
         "ko" => "한국어",
         "fr" => "Français",
         "de" => "Deutsch",
@@ -146,7 +147,11 @@ fn normalize_lang_code(code: &str) -> String {
     } else if low.starts_with("ja") {
         "ja".to_string()
     } else if low.starts_with("zh") {
-        "zh".to_string()
+        if low.contains("hant") || low.contains("tw") || low.contains("hk") || low.contains("mo") {
+            "zh-Hant".to_string()
+        } else {
+            "zh-Hans".to_string()
+        }
     } else if low.starts_with("ko") {
         "ko".to_string()
     } else if low.starts_with("en") || low.is_empty() {
@@ -218,6 +223,12 @@ pub fn detect_text_language(text: &str) -> String {
         {
             return "vi".to_string();
         }
+    }
+    if text
+        .chars()
+        .any(|c| matches!(c as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF))
+    {
+        return "zh-Hans".to_string();
     }
     "en".to_string()
 }
@@ -512,7 +523,7 @@ pub fn merge_wrapped_sentences(
         last_line_h: f32,
     }
 
-    let joiner = if matches!(source_lang, "ja" | "zh") {
+    let joiner = if matches!(source_lang, "ja" | "zh" | "zh-Hans" | "zh-Hant") {
         ""
     } else {
         " "
@@ -616,7 +627,7 @@ pub fn should_skip_translation(text: &str, source_lang: &str) -> bool {
         return true;
     }
 
-    if matches!(source_lang, "ja" | "zh" | "ko") {
+    if matches!(source_lang, "ja" | "zh" | "zh-Hans" | "zh-Hant" | "ko") {
         let has_source_script = trimmed.chars().any(|c| {
             let v = c as u32;
             match source_lang {
@@ -626,7 +637,9 @@ pub fn should_skip_translation(text: &str, source_lang: &str) -> bool {
                         || (0x4E00..=0x9FFF).contains(&v)
                         || (0x3400..=0x4DBF).contains(&v)
                 }
-                "zh" => (0x4E00..=0x9FFF).contains(&v) || (0x3400..=0x4DBF).contains(&v),
+                "zh" | "zh-Hans" | "zh-Hant" => {
+                    (0x4E00..=0x9FFF).contains(&v) || (0x3400..=0x4DBF).contains(&v)
+                }
                 "ko" => (0xAC00..=0xD7AF).contains(&v) || (0x1100..=0x11FF).contains(&v),
                 _ => true,
             }

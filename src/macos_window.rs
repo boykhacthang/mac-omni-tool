@@ -1698,18 +1698,17 @@ static EDGE_PREVIEW_LABEL: std::sync::atomic::AtomicPtr<c_void> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 fn edge_snap_layout_preview_label(layout: &str) -> &'static str {
-    let vi = crate::i18n::is_vi();
     match layout {
-        "left_half" => if vi { "Nửa trái (1/2)" } else { "Left Half (1/2)" },
-        "right_half" => if vi { "Nửa phải (1/2)" } else { "Right Half (1/2)" },
-        "top_half" => if vi { "Nửa trên (1/2)" } else { "Top Half (1/2)" },
-        "bottom_half" => if vi { "Nửa dưới (1/2)" } else { "Bottom Half (1/2)" },
-        "top_left" => if vi { "Góc trên trái (1/4)" } else { "Top Left (1/4)" },
-        "top_right" => if vi { "Góc trên phải (1/4)" } else { "Top Right (1/4)" },
-        "bottom_left" => if vi { "Góc dưới trái (1/4)" } else { "Bottom Left (1/4)" },
-        "bottom_right" => if vi { "Góc dưới phải (1/4)" } else { "Bottom Right (1/4)" },
-        "maximize" => if vi { "Toàn màn hình" } else { "Maximize" },
-        _ => if vi { "Chia cửa sổ" } else { "Snap Window" },
+        "left_half" => crate::i18n::t("edge_snap.left_half"),
+        "right_half" => crate::i18n::t("edge_snap.right_half"),
+        "top_half" => crate::i18n::t("edge_snap.top_half"),
+        "bottom_half" => crate::i18n::t("edge_snap.bottom_half"),
+        "top_left" => crate::i18n::t("edge_snap.top_left"),
+        "top_right" => crate::i18n::t("edge_snap.top_right"),
+        "bottom_left" => crate::i18n::t("edge_snap.bottom_left"),
+        "bottom_right" => crate::i18n::t("edge_snap.bottom_right"),
+        "maximize" => crate::i18n::t("edge_snap.maximize"),
+        _ => crate::i18n::t("edge_snap.snap_window"),
     }
 }
 

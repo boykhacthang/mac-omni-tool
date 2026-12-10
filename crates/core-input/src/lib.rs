@@ -23,7 +23,10 @@ pub use config::{
     keycode_and_flags_to_shortcut, shortcut_to_carbon_keycode_and_modifiers, shortcuts_match,
     update_input_config, AppMouseProfile, InputAutomationConfig, UiOverlayEvent,
 };
-pub use event_tap::{notify_permissions_changed, start_global_input_tap, sync_event_tap_enabled};
+pub use event_tap::{
+    notify_permissions_changed, set_selection_popup_visible, start_global_input_tap,
+    sync_event_tap_enabled,
+};
 pub use spaces::{
     frontmost_app_info, get_spaces_status, list_installed_gui_apps, list_running_gui_apps,
     pick_application_bundle_dialog, pick_folder_dialog, query_macos_spaces_counts,
@@ -117,12 +120,22 @@ mod tests {
         cfg.clipboard_enabled = false;
         cfg.screenshot_enabled = false;
         cfg.window_snapping_enabled = false;
+        cfg.selection_popup_enabled = false;
+        cfg.paste_plain_text_enabled = false;
         cfg.mission_control_shortcut = String::new();
         cfg.show_desktop_shortcut = String::new();
         cfg.dashboard_shortcut = String::new();
 
         assert!(!cfg.needs_event_tap());
         assert!(!cfg.needs_accessibility());
+
+        cfg.selection_popup_enabled = true;
+        assert!(cfg.needs_event_tap());
+        assert!(cfg.needs_accessibility());
+
+        cfg.selection_popup_enabled = false;
+        cfg.paste_plain_text_enabled = true;
+        assert!(cfg.needs_event_tap());
     }
 
     #[test]

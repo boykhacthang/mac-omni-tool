@@ -5,7 +5,7 @@ use crate::gpu_ui::{
     secondary_button, setting_row_split, shorten_middle, sub_card_frame, thin_divider, tip_badge,
     truncated_name_label,
 };
-use crate::i18n::{tr, translate_cleaner_category, translate_scan_message};
+use crate::i18n::{t, translate_cleaner_category, translate_scan_message};
 use crate::macos_window::decode_data_url_or_path_to_rgba8_max_size;
 use egui::{
     ColorImage, ComboBox, FontId, Margin, RichText, Rounding, Sense, Stroke, TextureOptions,
@@ -78,28 +78,19 @@ impl DashboardState {
         // 1. Page Header (Exact match with `ui/js/screens/system-cleaner.js`)
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(tr(
-                    "System Cleaner, Duplicates & App Uninstaller",
-                    "Dọn Rác, File Trùng & Gỡ Cài đặt App",
-                ))
+                RichText::new(t("cleaner.system_cleaner_duplicates_app_uninstaller"))
                 .size(16.5)
                 .strong()
                 .color(p.text_primary),
             );
             tip_badge(
                 ui,
-                tr(
-                    "Safe multi-threaded scanner to clean caches & logs, empty macOS Trash, find byte-identical duplicate files, and completely uninstall applications with all leftover Library files.",
-                    "Quét đa luồng an toàn để dọn bộ nhớ đệm, dọn Thùng rác macOS, tìm tệp trùng lặp chính xác từng byte và gỡ sạch tận gốc các file rác còn sót khi xóa ứng dụng.",
-                ),
+                t("cleaner.safe_multi_threaded_scanner_clean"),
             );
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if primary_button(ui, tr("🔄 Rescan Data", "🔄 Quét lại dữ liệu"))
-                    .on_hover_text(tr(
-                        "Force rescan of the current tab",
-                        "Quét lại dữ liệu mới nhất cho mục đang mở",
-                    ))
+                if primary_button(ui, t("cleaner.rescan_data"))
+                    .on_hover_text(t("cleaner.force_rescan_current_tab"))
                     .clicked()
                 {
                     self.trigger_current_cleaner_subtab_scan(true);
@@ -116,19 +107,19 @@ impl DashboardState {
                     for (st, lbl) in [
                         (
                             CleanerSubTab::Junk,
-                            tr("🗑 Junk & Caches", "🗑 Dọn Rác & Cache"),
+                            t("cleaner.junk_caches"),
                         ),
                         (
                             CleanerSubTab::Duplicates,
-                            tr("📑 Duplicate Files", "📑 File Trùng lặp"),
+                            t("cleaner.duplicate_files"),
                         ),
                         (
                             CleanerSubTab::Apps,
-                            tr("📦 App Uninstaller", "📦 Gỡ Cài đặt App"),
+                            t("cleaner.app_uninstaller"),
                         ),
                         (
                             CleanerSubTab::LargeFiles,
-                            tr("📦 Large Files", "📦 File Lớn"),
+                            t("cleaner.large_files"),
                         ),
                     ] {
                         if pill_tab_button(ui, self.cleaner_tab == st, lbl).clicked()
@@ -154,7 +145,7 @@ impl DashboardState {
                         p.warning_soft,
                     );
                 } else {
-                    badge_pill(ui, tr("Ready", "Sẵn sàng"), p.success, p.success_soft);
+                    badge_pill(ui, t("common.ready"), p.success, p.success_soft);
                 }
             });
         });
@@ -213,10 +204,7 @@ impl DashboardState {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(tr(
-                                        "🗑 macOS Trash (~/.Trash)",
-                                        "🗑 Thùng rác macOS (~/.Trash)",
-                                    ))
+                                    RichText::new(t("cleaner.macos_trash_trash"))
                                     .size(13.5)
                                     .strong()
                                     .color(p.text_primary),
@@ -231,7 +219,7 @@ impl DashboardState {
                                     &format!(
                                         "{} {} • {:.1} MB",
                                         junk.trash.item_count,
-                                        tr("items", "mục"),
+                                        t("common.items"),
                                         junk.trash.total_size_mb
                                     ),
                                     tr_fg,
@@ -239,10 +227,7 @@ impl DashboardState {
                                 );
                                 tip_badge(
                                     ui,
-                                    tr(
-                                        "Inspect files currently inside your macOS Trash (~/.Trash), open Trash in Finder, or permanently empty it.",
-                                        "Xem danh sách các tệp đang nằm trong Thùng rác macOS (~/.Trash), mở trong Finder hoặc đổ sạch vĩnh viễn.",
-                                    ),
+                                    t("cleaner.inspect_files_currently_inside_your"),
                                 );
 
                                 ui.with_layout(
@@ -253,7 +238,7 @@ impl DashboardState {
                                             junk.trash.item_count > 0,
                                             &format!(
                                                 "🗑 {} ({:.1} MB)",
-                                                tr("Empty Trash Now", "Đổ Thùng rác ngay"),
+                                                t("cleaner.empty_trash_now"),
                                                 junk.trash.total_size_mb
                                             ),
                                         )
@@ -268,7 +253,7 @@ impl DashboardState {
 
                                         if secondary_button(
                                             ui,
-                                            tr("📂 Open Trash", "📂 Mở Trash"),
+                                            t("cleaner.open_trash"),
                                         )
                                         .clicked()
                                         {
@@ -279,11 +264,11 @@ impl DashboardState {
 
                                         if !junk.trash.items.is_empty() {
                                             let toggle_lbl = if self.cleaner_show_trash_details {
-                                                tr("▲ Hide Details", "▲ Ẩn chi tiết").to_string()
+                                                t("cleaner.hide_details").to_string()
                                             } else {
                                                 format!(
                                                     "🔍 {} ({})",
-                                                    tr("View Trash Items", "Xem mục trong Trash"),
+                                                    t("cleaner.view_trash_items"),
                                                     junk.trash.items.len()
                                                 )
                                             };
@@ -336,9 +321,9 @@ impl DashboardState {
                                             badge_pill(
                                                 ui,
                                                 if tr_item.is_dir {
-                                                    tr("Folder", "Thư mục")
+                                                    t("cleaner.folder")
                                                 } else {
-                                                    tr("File", "Tệp tin")
+                                                    t("cleaner.file")
                                                 },
                                                 p.warning,
                                                 p.warning_soft,
@@ -356,10 +341,7 @@ impl DashboardState {
                     card_frame().show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(tr(
-                                    "🗑 System Caches & Application Logs",
-                                    "🗑 Bộ nhớ đệm & File Rác Hệ thống",
-                                ))
+                                RichText::new(t("cleaner.system_caches_application_logs"))
                                 .size(13.5)
                                 .strong()
                                 .color(p.text_primary),
@@ -377,15 +359,12 @@ impl DashboardState {
                                     let sel_count = self.selected_junk_paths.len();
                                     let clean_lbl = format!(
                                         "🚀 {} ({})",
-                                        tr("Clean Selected", "Dọn sạch mục đã chọn"),
+                                        t("cleaner.clean_selected"),
                                         sel_count
                                     );
                                     if primary_button(ui, &clean_lbl).clicked() {
                                         if sel_count == 0 {
-                                            self.show_toast(tr(
-                                                "Please select at least 1 item to clean.",
-                                                "Vui lòng tích chọn ít nhất 1 mục rác để dọn.",
-                                            ));
+                                            self.show_toast(t("cleaner.please_select_least_1_item"));
                                         } else {
                                             let paths: Vec<String> =
                                                 self.selected_junk_paths.iter().cloned().collect();
@@ -408,10 +387,7 @@ impl DashboardState {
 
                                     ui.checkbox(
                                         &mut self.cleaner_also_empty_trash,
-                                        RichText::new(tr(
-                                            "Also empty Trash permanently",
-                                            "Kết hợp đổ sạch Thùng rác (Xóa vĩnh viễn)",
-                                        ))
+                                        RichText::new(t("cleaner.also_empty_trash_permanently"))
                                         .size(11.5)
                                         .strong()
                                         .color(p.text_secondary),
@@ -433,7 +409,7 @@ impl DashboardState {
                             if ui
                                 .checkbox(
                                     &mut toggle_all,
-                                    RichText::new(tr("Folder", "Thư mục"))
+                                    RichText::new(t("cleaner.folder"))
                                         .size(11.5)
                                         .strong()
                                         .color(p.text_muted),
@@ -452,10 +428,7 @@ impl DashboardState {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.label(
-                                        RichText::new(tr(
-                                            "Category  •  Size  •  Path (Click to copy / Open Finder)",
-                                            "Phân loại  •  Dung lượng  •  Đường dẫn (Copy / Mở Finder)",
-                                        ))
+                                        RichText::new(t("cleaner.category_size_path_click_copy"))
                                         .size(11.0)
                                         .color(p.text_muted),
                                     );
@@ -468,10 +441,7 @@ impl DashboardState {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(16.0);
                                 ui.label(
-                                    RichText::new(tr(
-                                        "✨ Your system caches and logs are clean!",
-                                        "✨ Hệ thống của bạn hiện rất sạch sẽ, không có mục rác lớn!",
-                                    ))
+                                    RichText::new(t("cleaner.your_system_caches_logs_clean"))
                                     .size(12.5)
                                     .color(p.text_secondary),
                                 );
@@ -540,10 +510,7 @@ impl DashboardState {
                                 ui.label(
                                     RichText::new(format!(
                                         "🛡 {} ({})",
-                                        tr(
-                                            "Excluded Folders & Patterns",
-                                            "Danh sách loại trừ khi quét trùng"
-                                        ),
+                                        t("cleaner.excluded_folders_patterns"),
                                         self.dup_excludes.len()
                                     ))
                                     .size(13.0)
@@ -552,10 +519,7 @@ impl DashboardState {
                                 );
                                 tip_badge(
                                     ui,
-                                    tr(
-                                        "Folders and patterns listed here are skipped during duplicate scanning. Internal SQL database engines (.ibd, PG_VERSION, .sqlite-wal) are automatically protected.",
-                                        "Các thư mục trong danh sách này sẽ được bỏ qua khi quét trùng. Các vùng lưu trữ SQL Engine nội bộ luôn được bảo vệ tự động.",
-                                    ),
+                                    t("cleaner.folders_patterns_listed_here_skipped"),
                                 );
 
                                 ui.with_layout(
@@ -563,7 +527,7 @@ impl DashboardState {
                                     |ui| {
                                         if secondary_button(
                                             ui,
-                                            tr("↺ Restore Defaults", "↺ Khôi phục mặc định"),
+                                            t("common.restore_defaults"),
                                         )
                                         .clicked()
                                         {
@@ -573,16 +537,13 @@ impl DashboardState {
                                         }
                                         badge_pill(
                                             ui,
-                                            tr(
-                                                "🔒 Protects Live SQL Engines",
-                                                "🔒 Khoá bảo vệ vùng chạy SQL",
-                                            ),
+                                            t("cleaner.protects_live_sql_engines"),
                                             p.warning,
                                             p.warning_soft,
                                         );
                                         badge_pill(
                                             ui,
-                                            tr("⚡ Scans .sql Dumps", "⚡ Quét cả file .sql"),
+                                            t("cleaner.scans_sql_dumps"),
                                             p.success,
                                             p.success_soft,
                                         );
@@ -595,14 +556,11 @@ impl DashboardState {
                                 ui.add_sized(
                                     [320.0, 26.0],
                                     egui::TextEdit::singleline(&mut self.new_exclude_pattern)
-                                        .hint_text(tr(
-                                            "Folder name or path (e.g. node_modules, ~/Work)...",
-                                            "Nhập tên thư mục hoặc đường dẫn (VD: node_modules, ~/Work)...",
-                                        )),
+                                        .hint_text(t("cleaner.folder_name_path_e_g")),
                                 );
                                 if primary_button(
                                     ui,
-                                    tr("➕ Add Exclude Folder", "➕ Thêm thư mục loại trừ"),
+                                    t("cleaner.add_exclude_folder"),
                                 )
                                 .clicked()
                                     && !self.new_exclude_pattern.trim().is_empty()
@@ -621,10 +579,7 @@ impl DashboardState {
                                 let snap = self.dup_excludes.clone();
                                 for pat in snap {
                                     if secondary_button(ui, &format!("📁 {}  ✕", pat))
-                                        .on_hover_text(tr(
-                                            "Click to remove from exclude list",
-                                            "Nhấp để bỏ khỏi danh sách loại trừ",
-                                        ))
+                                        .on_hover_text(t("cleaner.click_remove_exclude_list"))
                                         .clicked()
                                     {
                                         self.dup_excludes =
@@ -652,7 +607,7 @@ impl DashboardState {
                     // Header Toolbar
                     ui.horizontal_wrapped(|ui| {
                         let scopes = [
-                            ("all", tr("All Home (~)", "Toàn bộ thư mục cá nhân (~)")),
+                            ("all", t("cleaner.all_home")),
                             ("downloads", "~/Downloads"),
                             ("documents", "~/Documents"),
                             ("desktop", "~/Desktop"),
@@ -689,7 +644,7 @@ impl DashboardState {
                             (10u64, "> 10 KB".to_string()),
                             (
                                 100,
-                                format!("> 100 KB ({})", tr("Recommended", "Khuyên dùng")),
+                                format!("> 100 KB ({})", t("cleaner.recommended")),
                             ),
                             (1024, "> 1 MB".to_string()),
                             (10240, "> 10 MB".to_string()),
@@ -722,10 +677,10 @@ impl DashboardState {
                             &format!(
                                 "{} {} • {} {} • {} {:.1} MB",
                                 total_groups,
-                                tr("groups", "nhóm"),
+                                t("cleaner.groups"),
                                 total_files,
-                                tr("copies", "bản sao"),
-                                tr("Wasted", "Phí"),
+                                t("cleaner.copies"),
+                                t("cleaner.wasted"),
                                 total_wasted
                             ),
                             p.warning,
@@ -734,7 +689,7 @@ impl DashboardState {
 
                         let ex_btn_lbl = format!(
                             "🛡 {} ({})",
-                            tr("Excludes", "Loại trừ"),
+                            t("cleaner.excludes"),
                             self.dup_excludes.len()
                         );
                         if (if self.cleaner_show_dup_excludes {
@@ -755,17 +710,14 @@ impl DashboardState {
                                     ui,
                                     &format!(
                                         "🗑 {} ({})",
-                                        tr("Delete Selected", "Xóa file đã chọn"),
+                                        t("cleaner.delete_selected"),
                                         sel_count
                                     ),
                                 )
                                 .clicked()
                                 {
                                     if sel_count == 0 {
-                                        self.show_toast(tr(
-                                            "Select duplicate copies to delete first.",
-                                            "Hãy chọn các bản sao trùng lặp cần xóa trước.",
-                                        ));
+                                        self.show_toast(t("cleaner.select_duplicate_copies_delete_first"));
                                     } else {
                                         let paths: Vec<String> =
                                             self.selected_dup_paths.iter().cloned().collect();
@@ -790,7 +742,7 @@ impl DashboardState {
 
                                 ui.checkbox(
                                     &mut self.cleaner_also_empty_trash,
-                                    RichText::new(tr("Empty Trash", "Đổ luôn Trash"))
+                                    RichText::new(t("cleaner.empty_trash"))
                                         .size(11.5)
                                         .strong()
                                         .color(p.text_secondary),
@@ -798,7 +750,7 @@ impl DashboardState {
 
                                 if secondary_button(
                                     ui,
-                                    tr("✨ Auto-select Copies", "✨ Tự động chọn các bản sao"),
+                                    t("cleaner.auto_select_copies"),
                                 )
                                 .clicked()
                                 {
@@ -824,10 +776,7 @@ impl DashboardState {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(20.0);
                                 ui.label(
-                                    RichText::new(tr(
-                                        "✨ No duplicate files found in this scope!",
-                                        "✨ Không tìm thấy tệp trùng lặp nào trong phạm vi này!",
-                                    ))
+                                    RichText::new(t("cleaner.no_duplicate_files_found_scope"))
                                     .size(12.5)
                                     .color(p.text_secondary),
                                 );
@@ -844,8 +793,8 @@ impl DashboardState {
                                                 &format!(
                                                     "{} {} • {} {:.2} MB",
                                                     grp.count,
-                                                    tr("files", "tệp"),
-                                                    tr("Wasted", "Phí"),
+                                                    t("cleaner.files"),
+                                                    t("cleaner.wasted"),
                                                     grp.wasted_mb
                                                 ),
                                                 p.warning,
@@ -888,10 +837,7 @@ impl DashboardState {
                                                 if let Some(dir) = parent_dir {
                                                     if secondary_button(
                                                         ui,
-                                                        tr(
-                                                            "🚫 Ignore Folder",
-                                                            "🚫 Bỏ qua thư mục",
-                                                        ),
+                                                        t("cleaner.ignore_folder"),
                                                     )
                                                     .on_hover_text(&dir)
                                                     .clicked()
@@ -919,17 +865,14 @@ impl DashboardState {
                                                 if f.is_original {
                                                     badge_pill(
                                                         ui,
-                                                        tr(
-                                                            "🔒 Original (Keep)",
-                                                            "🔒 Bản gốc (Giữ)",
-                                                        ),
+                                                        t("cleaner.original_keep"),
                                                         p.success,
                                                         p.success_soft,
                                                     );
                                                 } else {
                                                     badge_pill(
                                                         ui,
-                                                        tr("📑 Duplicate", "📑 Bản sao"),
+                                                        t("cleaner.duplicate"),
                                                         p.warning,
                                                         p.warning_soft,
                                                     );
@@ -965,7 +908,7 @@ impl DashboardState {
                         core_cleaner::filter_duplicates_by_excludes_in_cached_scan();
                     self.show_toast(format!(
                         "🛡 {}: {}",
-                        tr("Added to duplicate excludes", "Đã thêm vào danh sách loại trừ"),
+                        t("cleaner.added_duplicate_excludes"),
                         dir
                     ));
                 }
@@ -993,10 +936,7 @@ impl DashboardState {
                                 ui.label(
                                     RichText::new(format!(
                                         "👻 {} ({})",
-                                        tr(
-                                            "Orphaned Background Processes & LaunchAgents",
-                                            "Phát hiện Tiến trình / LaunchAgent mồ côi"
-                                        ),
+                                        t("cleaner.orphaned_background_processes_launchagents"),
                                         self.orphans.len()
                                     ))
                                     .size(13.5)
@@ -1005,10 +945,7 @@ impl DashboardState {
                                 );
                                 tip_badge(
                                     ui,
-                                    tr(
-                                        "Background helpers or LaunchAgent plists whose parent .app bundle was already deleted.",
-                                        "Các tiến trình chạy ngầm hoặc LaunchAgent tự khởi động mà ứng dụng gốc trong /Applications đã bị xóa.",
-                                    ),
+                                    t("cleaner.background_helpers_launchagent_plists"),
                                 );
 
                                 ui.with_layout(
@@ -1018,10 +955,7 @@ impl DashboardState {
                                             ui,
                                             &format!(
                                                 "🔥 {} ({})",
-                                                tr(
-                                                    "Kill & Clean Orphans",
-                                                    "Diệt & Dọn sạch mục mồ côi"
-                                                ),
+                                                t("cleaner.kill_clean_orphans"),
                                                 self.orphans.len()
                                             ),
                                         )
@@ -1096,7 +1030,7 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "📦 {} ({}/{})",
-                                tr("Installed Applications", "Ứng dụng đã cài đặt"),
+                                t("cleaner.installed_applications"),
                                 filtered_apps.len(),
                                 apps.len()
                             ))
@@ -1106,17 +1040,11 @@ impl DashboardState {
                         );
                         tip_badge(
                             ui,
-                            tr(
-                                "Uninstalling an app here automatically quits running processes, removes the .app bundle, and cleans all associated Library caches, preferences, and containers.",
-                                "Gỡ cài đặt tại đây sẽ tự động đóng tiến trình đang chạy, xóa gói .app và dọn sạch toàn bộ dữ liệu phụ (Application Support, Caches, Preferences, Containers) trong ~/Library.",
-                            ),
+                            t("cleaner.uninstalling_app_here_automatically_quits"),
                         );
                         ui.add_sized(
                             [240.0, 26.0],
-                            egui::TextEdit::singleline(&mut self.app_search_filter).hint_text(tr(
-                                "🔍 Search app name, Bundle ID...",
-                                "🔍 Tìm tên App, Bundle ID...",
-                            )),
+                            egui::TextEdit::singleline(&mut self.app_search_filter).hint_text(t("cleaner.search_app_name_bundle_id")),
                         );
 
                         ui.with_layout(
@@ -1124,10 +1052,7 @@ impl DashboardState {
                             |ui| {
                                 ui.checkbox(
                                     &mut self.cleaner_also_empty_trash,
-                                    RichText::new(tr(
-                                        "Also empty Trash permanently",
-                                        "Kết hợp đổ sạch Thùng rác (Xóa vĩnh viễn)",
-                                    ))
+                                    RichText::new(t("cleaner.also_empty_trash_permanently"))
                                     .size(11.5)
                                     .strong()
                                     .color(p.text_secondary),
@@ -1193,7 +1118,7 @@ impl DashboardState {
                                             ui,
                                             &format!(
                                                 "● {} ({})",
-                                                tr("Running", "Đang chạy"),
+                                                t("cleaner.running"),
                                                 app.running_pids.len()
                                             ),
                                             p.success,
@@ -1205,10 +1130,10 @@ impl DashboardState {
                                     RichText::new(format!(
                                         "v{} • {} {:.1} MB • {} {}",
                                         app.version,
-                                        tr("Total", "Tổng"),
+                                        t("common.total"),
                                         app.total_size_mb,
                                         app.related_files.len(),
-                                        tr("items", "mục")
+                                        t("common.items")
                                     ))
                                     .size(11.0)
                                     .color(p.text_muted),
@@ -1218,7 +1143,7 @@ impl DashboardState {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if danger_button(ui, tr("Uninstall", "Gỡ bỏ")).clicked() {
+                                    if danger_button(ui, t("cleaner.uninstall")).clicked() {
                                         uninstall_target = Some(app.clone());
                                     }
                                     if let Some(cp) = path_action_cell(ui, &app.app_path, true) {
@@ -1228,14 +1153,11 @@ impl DashboardState {
                                         ui,
                                         &format!(
                                             "{}: {:.1} MB ▾",
-                                            tr("Leftovers", "Rác phụ"),
+                                            t("cleaner.leftovers"),
                                             (app.leftovers_size_bytes as f64) / (1024.0 * 1024.0)
                                         ),
                                     )
-                                    .on_hover_text(tr(
-                                        "Click to view related Library leftover files",
-                                        "Nhấn để xem danh sách file rác đi kèm trong ~/Library",
-                                    ))
+                                    .on_hover_text(t("cleaner.click_view_related_library_leftover"))
                                     .clicked()
                                     {
                                         if self.cleaner_expanded_app_bundle.as_deref()
@@ -1316,7 +1238,7 @@ impl DashboardState {
 
                     ui.horizontal_wrapped(|ui| {
                         let scopes = [
-                            ("all", tr("User Home (~)", "Thư mục người dùng (~)")),
+                            ("all", t("cleaner.user_home")),
                             ("downloads", "~/Downloads"),
                             ("documents", "~/Documents"),
                             ("movies", "~/Movies"),
@@ -1381,7 +1303,7 @@ impl DashboardState {
 
                         badge_pill(
                             ui,
-                            &format!("{} {}", files.len(), tr("files", "tệp tin")),
+                            &format!("{} {}", files.len(), t("cleaner.files_2")),
                             p.accent_text,
                             p.accent_soft,
                         );
@@ -1398,22 +1320,19 @@ impl DashboardState {
                                 let del_btn_lbl = if sel_count > 0 {
                                     format!(
                                         "🗑 {} ({} • {:.1} MB)",
-                                        tr("Delete Selected", "Xóa mục đã chọn"),
+                                        t("cleaner.delete_selected_2"),
                                         sel_count,
                                         sel_mb
                                     )
                                 } else {
                                     format!(
                                         "🗑 {} (0)",
-                                        tr("Delete Selected", "Xóa mục đã chọn")
+                                        t("cleaner.delete_selected_2")
                                     )
                                 };
                                 if danger_button(ui, &del_btn_lbl).clicked() {
                                     if sel_count == 0 {
-                                        self.show_toast(tr(
-                                            "Please select at least 1 large file to delete.",
-                                            "Vui lòng tích chọn ít nhất 1 tệp lớn để xóa.",
-                                        ));
+                                        self.show_toast(t("cleaner.please_select_least_1_large"));
                                     } else {
                                         let paths: Vec<String> =
                                             self.selected_large_paths.iter().cloned().collect();
@@ -1428,10 +1347,7 @@ impl DashboardState {
 
                                 ui.checkbox(
                                     &mut self.cleaner_also_empty_trash,
-                                    RichText::new(tr(
-                                        "Empty Trash (Permanent)",
-                                        "Đổ luôn Trash (Xóa vĩnh viễn)",
-                                    ))
+                                    RichText::new(t("cleaner.empty_trash_permanent"))
                                     .size(11.5)
                                     .strong()
                                     .color(p.text_secondary),
@@ -1452,7 +1368,7 @@ impl DashboardState {
                         if ui
                             .checkbox(
                                 &mut toggle_all,
-                                RichText::new(tr("Select All Files", "Chọn tất cả tệp"))
+                                RichText::new(t("cleaner.select_all_files"))
                                     .size(11.5)
                                     .strong()
                                     .color(p.text_muted),
@@ -1471,10 +1387,7 @@ impl DashboardState {
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
                                 ui.label(
-                                    RichText::new(tr(
-                                        "Size  •  Path (Copy / Finder)  •  Delete",
-                                        "Dung lượng  •  Đường dẫn (Copy / Mở Finder)  •  Xóa",
-                                    ))
+                                    RichText::new(t("cleaner.size_path_copy_finder_delete"))
                                     .size(11.0)
                                     .color(p.text_muted),
                                 );
@@ -1490,10 +1403,7 @@ impl DashboardState {
                             ui.label(
                                 RichText::new(format!(
                                     "✨ {} (> {} MB)",
-                                    tr(
-                                        "No large files found in this folder",
-                                        "Không tìm thấy tệp lớn nào trong phạm vi này"
-                                    ),
+                                    t("cleaner.no_large_files_found_folder"),
                                     self.large_min_mb
                                 ))
                                 .size(12.5)
@@ -1507,10 +1417,7 @@ impl DashboardState {
                                 ui,
                                 |ui| {
                                     if danger_button(ui, "🗑")
-                                        .on_hover_text(tr(
-                                            "Delete file (with confirmation)",
-                                            "Xóa tệp này (có xác nhận trước khi xóa)",
-                                        ))
+                                        .on_hover_text(t("cleaner.delete_file_confirmation"))
                                         .clicked()
                                     {
                                         single_delete_target = Some((f.path.clone(), f.size_mb));
@@ -1564,7 +1471,7 @@ impl DashboardState {
         }
 
         if let Some(cp) = copied_path_toast {
-            self.show_toast(format!("📋 {}: {}", tr("Copied path", "Đã copy"), cp));
+            self.show_toast(format!("📋 {}: {}", t("cleaner.copied_path"), cp));
         }
 
         self.render_cleaner_confirm_modal(ctx);
@@ -1601,7 +1508,7 @@ impl DashboardState {
         let mut cancel_now = false;
         let mut updated_also_empty = self.cleaner_also_empty_trash;
 
-        egui::Window::new(tr("⚠ Confirm Action", "⚠ Xác nhận thao tác xóa"))
+        egui::Window::new(t("cleaner.confirm_action"))
             .id(egui::Id::new("cleaner_confirm_modal_window"))
             .order(egui::Order::Tooltip)
             .collapsible(false)
@@ -1627,10 +1534,7 @@ impl DashboardState {
                         total_mb,
                     } => {
                         ui.label(
-                            RichText::new(tr(
-                                "🔥 Permanently Empty macOS Trash?",
-                                "🔥 Xác nhận đổ sạch Thùng rác macOS?",
-                            ))
+                            RichText::new(t("cleaner.permanently_empty_macos_trash"))
                             .size(15.0)
                             .strong()
                             .color(p.danger),
@@ -1639,13 +1543,10 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "{} {} ({:.1} MB) {}",
-                                tr("All", "Toàn bộ"),
+                                t("cleaner.all"),
                                 item_count,
                                 total_mb,
-                                tr(
-                                    "items in ~/.Trash will be permanently deleted and cannot be recovered.",
-                                    "mục trong ~/.Trash sẽ bị xóa vĩnh viễn và không thể khôi phục."
-                                )
+                                t("cleaner.items_trash_will_be_permanently")
                             ))
                             .size(12.5)
                             .color(p.text_primary),
@@ -1658,10 +1559,7 @@ impl DashboardState {
                     } => {
                         updated_also_empty = *also_empty_trash;
                         ui.label(
-                            RichText::new(tr(
-                                "🗑 Confirm Cleaning System Junk & Caches",
-                                "🗑 Xác nhận dọn Bộ nhớ đệm & File Rác",
-                            ))
+                            RichText::new(t("cleaner.confirm_cleaning_system_junk_caches"))
                             .size(15.0)
                             .strong()
                             .color(p.text_primary),
@@ -1670,9 +1568,9 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "{}: {} {} • {:.1} MB",
-                                tr("Selected to clean", "Đã chọn dọn dẹp"),
+                                t("cleaner.selected_clean"),
                                 paths.len(),
-                                tr("items", "mục"),
+                                t("common.items"),
                                 total_mb
                             ))
                             .size(12.5)
@@ -1685,10 +1583,7 @@ impl DashboardState {
                         if ui
                             .checkbox(
                                 &mut updated_also_empty,
-                                RichText::new(tr(
-                                    "Also empty macOS Trash permanently",
-                                    "Kết hợp đổ sạch Thùng rác (Xóa vĩnh viễn)",
-                                ))
+                                RichText::new(t("cleaner.also_empty_macos_trash_permanently"))
                                 .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
@@ -1710,10 +1605,7 @@ impl DashboardState {
                     } => {
                         updated_also_empty = *also_empty_trash;
                         ui.label(
-                            RichText::new(tr(
-                                "🗑 Confirm Deleting Duplicate Files",
-                                "🗑 Xác nhận xóa các Tệp trùng lặp đã chọn",
-                            ))
+                            RichText::new(t("cleaner.confirm_deleting_duplicate_files"))
                             .size(15.0)
                             .strong()
                             .color(p.text_primary),
@@ -1722,9 +1614,9 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "{}: {} {} • {:.1} MB",
-                                tr("Selected copies", "Số bản sao sẽ xóa"),
+                                t("cleaner.selected_copies"),
                                 paths.len(),
-                                tr("files", "tệp"),
+                                t("cleaner.files"),
                                 total_mb
                             ))
                             .size(12.5)
@@ -1737,10 +1629,7 @@ impl DashboardState {
                         if ui
                             .checkbox(
                                 &mut updated_also_empty,
-                                RichText::new(tr(
-                                    "Also empty macOS Trash permanently",
-                                    "Kết hợp đổ sạch Thùng rác (Xóa vĩnh viễn)",
-                                ))
+                                RichText::new(t("cleaner.also_empty_macos_trash_permanently"))
                                 .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
@@ -1764,15 +1653,9 @@ impl DashboardState {
                         updated_also_empty = *also_empty_trash;
                         ui.label(
                             RichText::new(if paths.len() == 1 {
-                                tr(
-                                    "🗑 Confirm Deleting Large File",
-                                    "🗑 Xác nhận xóa Tệp dung lượng lớn",
-                                )
+                                t("cleaner.confirm_deleting_large_file")
                             } else {
-                                tr(
-                                    "🗑 Confirm Deleting Selected Large Files",
-                                    "🗑 Xác nhận xóa các Tệp lớn đã chọn",
-                                )
+                                t("cleaner.confirm_deleting_selected_large_files")
                             })
                             .size(15.0)
                             .strong()
@@ -1782,9 +1665,9 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "{}: {} {} • {:.1} MB",
-                                tr("Selected", "Đã chọn"),
+                                t("cleaner.selected"),
                                 paths.len(),
-                                tr("files", "tệp"),
+                                t("cleaner.files"),
                                 total_mb
                             ))
                             .size(12.5)
@@ -1797,10 +1680,7 @@ impl DashboardState {
                         if ui
                             .checkbox(
                                 &mut updated_also_empty,
-                                RichText::new(tr(
-                                    "Also empty macOS Trash permanently",
-                                    "Kết hợp đổ sạch Thùng rác (Xóa vĩnh viễn)",
-                                ))
+                                RichText::new(t("cleaner.also_empty_macos_trash_permanently"))
                                 .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
@@ -1824,7 +1704,7 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "📦 {} \"{}\"?",
-                                tr("Completely Uninstall", "Gỡ cài đặt tận gốc"),
+                                t("cleaner.completely_uninstall"),
                                 app.name
                             ))
                             .size(15.0)
@@ -1836,10 +1716,10 @@ impl DashboardState {
                             RichText::new(format!(
                                 "• Bundle ID: {}\n• {}: {:.1} MB ({} {})",
                                 app.bundle_id,
-                                tr("Total size", "Tổng dung lượng"),
+                                t("cleaner.total_size"),
                                 app.total_size_mb,
                                 app.related_files.len(),
-                                tr("related items", "mục liên quan")
+                                t("cleaner.related_items")
                             ))
                             .size(12.0)
                             .color(p.text_primary),
@@ -1848,10 +1728,7 @@ impl DashboardState {
                         if ui
                             .checkbox(
                                 &mut updated_also_empty,
-                                RichText::new(tr(
-                                    "Also empty macOS Trash permanently",
-                                    "Kết hợp đổ sạch Thùng rác (Xóa vĩnh viễn)",
-                                ))
+                                RichText::new(t("cleaner.also_empty_macos_trash_permanently"))
                                 .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
@@ -1868,10 +1745,7 @@ impl DashboardState {
                     }
                     CleanerConfirmAction::CleanOrphans { count } => {
                         ui.label(
-                            RichText::new(tr(
-                                "👻 Kill & Clean Orphaned Background Items?",
-                                "👻 Xác nhận diệt & dọn sạch Tiến trình mồ côi?",
-                            ))
+                            RichText::new(t("cleaner.kill_clean_orphaned_background_items"))
                             .size(15.0)
                             .strong()
                             .color(p.danger),
@@ -1880,12 +1754,9 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "{} {} {}",
-                                tr("Will terminate and remove", "Sẽ dừng và dọn sạch"),
+                                t("cleaner.will_terminate_remove"),
                                 count,
-                                tr(
-                                    "orphaned background processes / LaunchAgents.",
-                                    "tiến trình ngầm / LaunchAgent mồ côi."
-                                )
+                                t("cleaner.orphaned_background_processes_launchagents_2")
                             ))
                             .size(12.5)
                             .color(p.text_primary),
@@ -1901,14 +1772,14 @@ impl DashboardState {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if danger_button(
                             ui,
-                            tr("🗑 Confirm Delete", "🗑 Xác nhận xóa ngay"),
+                            t("cleaner.confirm_delete"),
                         )
                         .clicked()
                         {
                             confirm_now = true;
                         }
                         ui.add_space(6.0);
-                        if secondary_button(ui, tr("Cancel", "Hủy bỏ")).clicked() {
+                        if secondary_button(ui, t("cleaner.cancel")).clicked() {
                             cancel_now = true;
                         }
                     });
@@ -2045,9 +1916,9 @@ impl DashboardState {
                 ui.label(
                     RichText::new(format!(
                         "... {} {} {}",
-                        tr("and", "và"),
+                        t("cleaner.and"),
                         paths.len() - 5,
-                        tr("more items", "mục khác")
+                        t("cleaner.more_items")
                     ))
                     .size(11.0)
                     .italics()

@@ -3,7 +3,22 @@
 use crate::ffi::*;
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+
+static LAST_WINDOW_MOVE_AT_MS: AtomicI64 = AtomicI64::new(0);
+
+fn current_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Return `true` when an edge-snap / window-move drag occurred within the last `ms` milliseconds.
+pub fn was_recent_window_drag_within_ms(ms: i64) -> bool {
+    let last = LAST_WINDOW_MOVE_AT_MS.load(Ordering::Relaxed);
+    last > 0 && current_unix_ms().saturating_sub(last) <= ms
+}
 use std::sync::{Mutex, OnceLock};
 
 static OWN_WINDOW_SNAP_CB: OnceLock<Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>> =
@@ -1142,12 +1157,16 @@ pub fn is_valid_edge_snap_drag(
                 return true;
             }
             let started_in_titlebar =
-                start_x >= sx - 24.0 && start_x <= sx + sw + 24.0 && start_y >= sy - 24.0 && start_y <= sy + 96.0;
+                start_x >= sx - 24.0 && start_x <= sx + sw + 24.0 && start_y >= sy - 16.0 && start_y <= sy + 44.0;
             let ended_in_titlebar =
-                end_x >= wx - 48.0 && end_x <= wx + ww + 48.0 && end_y >= wy - 64.0 && end_y <= wy + 120.0;
+                end_x >= wx - 48.0 && end_x <= wx + ww + 48.0 && end_y >= wy - 64.0 && end_y <= wy + 80.0;
             let same_size = (ww - sw).abs() <= 4.0 && (wh - sh).abs() <= 4.0;
-            let upward_clamped_drag =
-                started_in_titlebar && ended_in_titlebar && same_size && end_y < start_y - 8.0 && (wy - sy).abs() <= 6.0;
+            let upward_clamped_drag = started_in_titlebar
+                && ended_in_titlebar
+                && same_size
+                && end_y < start_y - 8.0
+                && end_y <= sy + 8.0
+                && (wy - sy).abs() <= 6.0;
             return upward_clamped_drag;
         }
     }
@@ -1184,8 +1203,11 @@ pub fn preview_edge_snap_for_drag(
             _ => None,
         }
     };
+    let Some(taken_val) = taken else {
+        return None;
+    };
 
-    let tracked_win_id = taken.as_ref().map(|t| t.0).unwrap_or(0);
+    let tracked_win_id = taken_val.0;
     let end_by_id = if tracked_win_id != 0 {
         find_window_bounds_by_id(tracked_win_id)
     } else {
@@ -1200,7 +1222,7 @@ pub fn preview_edge_snap_for_drag(
         (front_pid, bounds)
     };
 
-    let start_snap = taken.map(|(_, spid, sx, sy, sw, sh)| (spid, sx, sy, sw, sh));
+    let start_snap = Some((taken_val.1, taken_val.2, taken_val.3, taken_val.4, taken_val.5));
     if !is_valid_edge_snap_drag(
         (start_x, start_y),
         (cursor_x, cursor_y),
@@ -1317,6 +1339,7 @@ fn try_edge_snap_frontmost_window_internal(
         return Ok(None);
     }
 
+    LAST_WINDOW_MOVE_AT_MS.store(current_unix_ms(), Ordering::Relaxed);
     let expected_bounds = if exact_window_matched {
         Some(end_win)
     } else {

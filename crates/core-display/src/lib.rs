@@ -11,6 +11,7 @@ pub mod ffi;
 pub mod models;
 pub mod ocr;
 pub mod screenshot;
+pub mod selection_popup;
 pub mod translate;
 
 pub use appearance::{is_dark_mode, set_dark_mode};
@@ -36,6 +37,11 @@ pub use screenshot::{
     capture_all_displays_png, capture_all_displays_rgba8, capture_display_png,
     capture_display_rgba8, decode_png_bytes_to_rgba8, find_display_containing_point,
     get_display_at_mouse_cursor, get_mouse_cursor_position, CapturedDisplayRgba,
+};
+pub use selection_popup::{
+    classify_selection_kind, hide_selection_popup, hide_selection_popup_if_outside,
+    is_point_in_selection_popup, is_selection_popup_visible, try_show_selection_popup_at,
+    SelectionKind,
 };
 pub use translate::{
     addon_directory, addon_model_path, cancel_translation_addon_download, detect_text_language,
@@ -237,13 +243,21 @@ mod tests {
         assert!(should_skip_translation("v2.3.6", "en"));
         assert!(should_skip_translation("500ms", "en"));
 
-        // Short non-source-script labels inside CJK regions
+        // Short non-source-script labels inside CJK regions (JA, ZH-Hans, ZH-Hant)
         assert!(should_skip_translation("Truong Manh Dat", "ja"));
         assert!(should_skip_translation("catest-mail", "ja"));
+        assert!(should_skip_translation("OK", "zh-Hans"));
+        assert!(should_skip_translation("API", "zh-Hant"));
 
         // Real sentences MUST NOT be skipped
         assert!(!should_skip_translation("2 dogs ran fast", "en"));
         assert!(!should_skip_translation("Open Settings", "en"));
+        assert!(!should_skip_translation("选择屏幕区域进行翻译", "zh-Hans"));
+        assert!(!should_skip_translation("選擇螢幕區域進行翻譯", "zh-Hant"));
+        assert_eq!(language_display_name("zh-Hans"), "中文 (简体)");
+        assert_eq!(language_display_name("zh-Hant"), "中文 (繁體)");
+        assert_eq!(language_display_name("zh-TW"), "中文 (繁體)");
+        assert_eq!(language_display_name("zh-CN"), "中文 (简体)");
         assert!(!should_skip_translation(
             "ただし、catest-mail のAPIが500エラーを返していてテストできない状態みたいでした。",
             "ja"

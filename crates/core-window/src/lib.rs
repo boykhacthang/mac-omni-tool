@@ -29,6 +29,7 @@ pub use tiling::{
     primary_display_height, record_edge_snap_drag_start, record_edge_snap_drag_start_seq,
     register_own_window_snap_callback, snap_focused_window, snap_focused_window_at,
     try_edge_snap_frontmost_window_at, try_edge_snap_frontmost_window_with_drag,
+    was_recent_window_drag_within_ms,
 };
 
 #[cfg(test)]
@@ -286,6 +287,16 @@ mod tests {
             100,
             (0.0, 100.0, 1000.0, 700.0),
             Some((100, 0.0, 100.0, 1000.0, 700.0)),
+            true
+        ));
+
+        // 7. Upward text drag from Chrome address bar / top content without moving window -> rejected!
+        assert!(!is_valid_edge_snap_drag(
+            (500.0, 101.0),
+            (500.0, 51.0),
+            100,
+            (200.0, 33.0, 1000.0, 700.0),
+            Some((100, 200.0, 33.0, 1000.0, 700.0)),
             true
         ));
 

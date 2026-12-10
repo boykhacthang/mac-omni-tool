@@ -2,6 +2,28 @@
 
 All notable changes to **Mac Omni Tool** (Apple Silicon `arm64`) are documented in this file.
 
+## [2.5.0] - 2026-12-10
+
+### Added
+- **Quick Selection Action Bar (`core-display`, `selection_popup.swift`, `core-input`, `src/main.rs`)**:
+  - Compact native Cocoa `.nonactivatingPanel` floating toolbar displayed right above highlighted text in any macOS app (`selection_popup_enabled`).
+  - Actions: `Copy`, `Cut` & `Paste Plain Text` (when editable), `Open URL` & `Send Email` smart detection, `Web Search` (preferring Chrome with automatic fallback to the system default browser via `selection_popup_prefer_chrome`), `Open Maps`, `Aa` expandable mini-drawer (word/character count + `UPPER` / `lower` / `Title` case transforms), instant offline currency/temperature/unit/timezone conversion badge with 1-click copy, and expandable inline streaming offline Translate drawer (`VI | EN | JA | ZH-S | ZH-T`).
+  - Off-main-thread Accessibility reader (`80ms` AX messaging timeout) plus safe Tier-2 `Cmd+C` + immediate pasteboard restore fallback (suppressing Clipboard History recording via `set_pasteboard_capture_suppressed`) so browsers and cross-platform apps work reliably without UI stalls.
+  - Configurable Excluded Apps (Bundle ID + running app picker) in Settings, plus tightened Edge Snap titlebar/drag guards (`started_in_titlebar`, `was_recent_window_drag_within_ms`) so normal text selection drags never trigger Edge Snap previews.
+- **Global Paste as Plain Text (`core-clipboard`, `core-input`, `tab_settings.rs`)**:
+  - Added global hotkey **`Cmd+Shift+Option+V`** (`paste_plain_text_enabled` / `paste_plain_text_shortcut`) that strips rich fonts, colors, background highlights, and HTML formatting before pasting via `strip_pasteboard_to_plain_text`.
+- **Live Region Translation & Screenshot HUD Upgrades (`core-display`, `screenshot.rs`, `translate_bridge.swift`)**:
+  - Added **Simplified Chinese (`zh-Hans` / `ZH-S`)** and **Traditional Chinese (`zh-Hant` / `ZH-T`)** detection and translation (including instant offline ICU `StringTransform` conversion between `zh-Hans` ↔ `zh-Hant` and on-demand CJK font loading).
+  - Added **`🖼️ Copy ảnh dịch`** (`rasterize_translated_png`) to copy a WYSIWYG annotated PNG with live translated overlays (respecting per-line show/hide toggles), and redesigned the Live Translation HUD bar into a clean 2-row layout.
+- **Scalable Single-File-Per-Language i18n (`locales/*.json`, `build.rs`, `src/i18n.rs`)**:
+  - Replaced hardcoded `tr(en, vi)` calls (`711` call sites), `tf(...)` dynamic strings, Edge Snap labels, and Swift selection-popup strings with a single semantic-key JSON catalog per language (`locales/en.json`, `locales/vi.json`, `704` keys), auto-discovered at build time by `build.rs`.
+  - Dynamic language selectors across Dashboard, Settings, and Menu Bar Popover, automatic CJK font activation for CJK UI locales, and automated key/placeholder parity unit tests (`i18n::tests`).
+
+### Changed
+- **UI String Cleanup**: Removed third-party/example app names from user-visible labels, tooltips, and descriptions across Settings, Mouse Tab, and the Quick Selection Action Bar.
+
+---
+
 ## [2.4.0] - 2026-12-10
 
 ### Added

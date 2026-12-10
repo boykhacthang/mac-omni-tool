@@ -5,8 +5,8 @@ use crate::gpu_ui::{
     thin_divider,
 };
 use crate::i18n::{
-    is_light_theme, is_vi, set_lang, set_theme, tr, translate_audio_kind, translate_menubar_mode,
-    MENUBAR_MODE_OPTIONS,
+    current_locale_meta, is_light_theme, next_lang_code, set_lang, set_theme, t,
+    translate_audio_kind, translate_menubar_mode, MENUBAR_MODE_OPTIONS,
 };
 use crate::macos_window::decode_data_url_or_path_to_rgba8;
 use egui::{
@@ -200,22 +200,19 @@ impl MiniPopoverState {
                         }
                         let theme_lbl = if is_light_theme() { "🌙" } else { "☀" };
                         if secondary_button(ui, theme_lbl)
-                            .on_hover_text(tr("Switch Dark/Light Theme", "Đổi giao diện Sáng/Tối"))
+                            .on_hover_text(t("overlay.switch_dark_light_theme"))
                             .clicked()
                         {
                             let next = if is_light_theme() { "dark" } else { "light" };
                             set_theme(next);
                             let _ = proxy.send_event(AppUserEvent::SetAppTheme(next.to_string()));
                         }
-                        let lang_lbl = if is_vi() { "VI" } else { "EN" };
+                        let lang_lbl = current_locale_meta().short;
                         if secondary_button(ui, lang_lbl)
-                            .on_hover_text(tr(
-                                "Switch Language (EN/VI)",
-                                "Chuyển ngôn ngữ (Tiếng Việt / English)",
-                            ))
+                            .on_hover_text(t("overlay.switch_language"))
                             .clicked()
                         {
-                            let next = if is_vi() { "en" } else { "vi" };
+                            let next = next_lang_code();
                             set_lang(next);
                             let _ = proxy.send_event(AppUserEvent::SetAppLang(next.to_string()));
                         }
@@ -230,7 +227,7 @@ impl MiniPopoverState {
                     ui.spacing_mut().item_spacing.y = 4.0;
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(tr("☀ Displays", "☀ Màn hình"))
+                            RichText::new(t("overlay.displays"))
                                 .size(12.5)
                                 .strong()
                                 .color(p.text_primary),
@@ -238,9 +235,9 @@ impl MiniPopoverState {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let dark = self.display_state.dark_mode;
                             let lbl = if dark {
-                                tr("🌙 macOS Dark", "🌙 macOS Tối")
+                                t("overlay.macos_dark")
                             } else {
-                                tr("☀ macOS Light", "☀ macOS Sáng")
+                                t("overlay.macos_light")
                             };
                             if secondary_button(ui, lbl).clicked() {
                                 self.display_state.dark_mode = core_display::set_dark_mode(!dark);
@@ -312,7 +309,7 @@ impl MiniPopoverState {
 
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(tr("🔊 Volume", "🔊 Âm lượng"))
+                            RichText::new(t("overlay.volume"))
                                 .size(12.5)
                                 .strong()
                                 .color(p.text_primary),
@@ -325,7 +322,7 @@ impl MiniPopoverState {
                             }
                             ui.label(
                                 RichText::new(if muted {
-                                    tr("Muted", "Đã tắt tiếng").to_string()
+                                    t("overlay.muted").to_string()
                                 } else {
                                     format!("{:.0}%", vol_pct)
                                 })
@@ -350,7 +347,7 @@ impl MiniPopoverState {
                         ui.label(
                             RichText::new(format!(
                                 "{} ({})",
-                                tr("Audio Output", "Đầu ra âm thanh"),
+                                t("overlay.audio_output"),
                                 self.audio_state.output_devices.len()
                             ))
                             .size(11.0)
@@ -359,10 +356,7 @@ impl MiniPopoverState {
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if secondary_button(ui, "🔄")
-                                .on_hover_text(tr(
-                                    "Refresh audio devices",
-                                    "Làm mới danh sách thiết bị âm thanh",
-                                ))
+                                .on_hover_text(t("overlay.refresh_audio_devices"))
                                 .clicked()
                             {
                                 self.audio_state = core_display::get_audio_system_state();
@@ -426,7 +420,7 @@ impl MiniPopoverState {
                                                     |ui| {
                                                         badge_pill(
                                                             ui,
-                                                            tr("Active", "Đang dùng"),
+                                                            t("overlay.active"),
                                                             p.success,
                                                             p.success_soft,
                                                         );
@@ -458,7 +452,7 @@ impl MiniPopoverState {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(tr("🖱 Mouse", "🖱 Chuột rời"))
+                            RichText::new(t("overlay.mouse"))
                                 .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
@@ -481,7 +475,7 @@ impl MiniPopoverState {
                             }
 
                             let inv_on = mouse_on && self.input_cfg.invert_external_mouse_scroll;
-                            let inv_lbl = tr("🔄 Reverse", "🔄 Đảo cuộn");
+                            let inv_lbl = t("overlay.reverse");
                             if (if inv_on {
                                 primary_button(ui, inv_lbl)
                             } else {
@@ -497,9 +491,9 @@ impl MiniPopoverState {
                             }
 
                             let master_lbl = if mouse_on {
-                                tr("ON", "BẬT")
+                                t("overlay.on")
                             } else {
-                                tr("OFF", "TẮT")
+                                t("overlay.off")
                             };
                             if (if mouse_on {
                                 primary_button(ui, master_lbl)
@@ -577,13 +571,13 @@ impl MiniPopoverState {
                 });
 
                 // ------------------------------------------------------------
-                // 5b. Keep Awake (Caffeine) Quick Toggle Card
+                // 5b. Keep Awake Quick Toggle Card
                 // ------------------------------------------------------------
                 sub_card_frame().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(tr("☕ Keep Awake", "☕ Giữ máy thức"))
+                            RichText::new(t("overlay.keep_awake"))
                                 .size(12.0)
                                 .strong()
                                 .color(p.text_primary),
@@ -602,7 +596,7 @@ impl MiniPopoverState {
                                 ("∞", None, "indefinite"),
                                 ("1h", Some(3600), "1h"),
                                 ("15m", Some(900), "15m"),
-                                (tr("OFF", "TẮT"), Some(0), "off"),
+                                (t("overlay.off"), Some(0), "off"),
                             ];
                             for &(lbl, dur, mode_key) in opts {
                                 let is_sel = if mode_key == "off" {
@@ -635,7 +629,7 @@ impl MiniPopoverState {
                     if smooth_borderless_button(
                         &mut cols[0],
                         [w0, 27.0],
-                        tr("📸 Shot", "📸 Chụp"),
+                        t("overlay.shot"),
                         11.5,
                         7.5,
                         false,
@@ -650,7 +644,7 @@ impl MiniPopoverState {
                     if smooth_borderless_button(
                         &mut cols[1],
                         [w1, 27.0],
-                        tr("🎨 Color", "🎨 Màu"),
+                        t("overlay.color"),
                         11.5,
                         7.5,
                         false,
@@ -696,7 +690,7 @@ impl MiniPopoverState {
                     if smooth_borderless_button(
                         ui,
                         [open_w, 30.0],
-                        tr("🚀 Open Dashboard", "🚀 Mở Bảng điều khiển"),
+                        t("overlay.open_dashboard"),
                         12.5,
                         8.0,
                         true,
@@ -707,8 +701,8 @@ impl MiniPopoverState {
                         let _ = proxy.send_event(AppUserEvent::ShowLauncher);
                     }
 
-                    if quit_power_button(ui, egui::vec2(quit_w, 30.0), tr("Quit", "Thoát"))
-                        .on_hover_text(tr("Quit Mac Omni Tool", "Thoát hoàn toàn ứng dụng"))
+                    if quit_power_button(ui, egui::vec2(quit_w, 30.0), t("overlay.quit"))
+                        .on_hover_text(t("overlay.quit_mac_omni_tool"))
                         .clicked()
                     {
                         let _ = proxy.send_event(AppUserEvent::QuitApp);
@@ -847,7 +841,7 @@ impl ClipboardDrawerState {
                 // Header
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(tr("📋 Clipboard Drawer", "📋 Ngăn kéo Clipboard"))
+                        RichText::new(t("overlay.clipboard_drawer"))
                             .size(15.0)
                             .strong()
                             .color(p.text_primary),
@@ -860,13 +854,13 @@ impl ClipboardDrawerState {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if secondary_button(ui, "✕")
-                            .on_hover_text(tr("Close (Esc)", "Đóng (Esc)"))
+                            .on_hover_text(t("overlay.close_esc"))
                             .clicked()
                         {
                             let _ = proxy.send_event(AppUserEvent::HideClipboardDrawer);
                         }
-                        if danger_button(ui, tr("🗑 Clear", "🗑 Xóa"))
-                            .on_hover_text(tr("Clear all unpinned items", "Xóa tất cả mục chưa ghim"))
+                        if danger_button(ui, t("overlay.clear"))
+                            .on_hover_text(t("overlay.clear_all_unpinned_items"))
                             .clicked()
                         {
                             let _ = core_clipboard::clear_unpinned_clipboard_items();
@@ -880,10 +874,7 @@ impl ClipboardDrawerState {
                 ui.horizontal(|ui| {
                     let search_resp = ui.add_sized(
                         [ui.available_width(), 28.0],
-                        egui::TextEdit::singleline(&mut self.query).hint_text(tr(
-                            "🔍 Search clipboard history (↑/↓/Enter to Paste)...",
-                            "🔍 Tìm lịch sử Clipboard (↑/↓/Enter để Dán)...",
-                        )),
+                        egui::TextEdit::singleline(&mut self.query).hint_text(t("overlay.search_clipboard_history_enter_paste")),
                     );
                     if self.request_search_focus {
                         search_resp.request_focus();
@@ -899,10 +890,10 @@ impl ClipboardDrawerState {
                 // Filter tabs
                 ui.horizontal(|ui| {
                     let filters = [
-                        ("all", tr("All", "Tất cả")),
-                        ("text", tr("Text", "Văn bản")),
-                        ("image", tr("Images", "Hình ảnh")),
-                        ("pinned", tr("📌 Pinned", "📌 Đã ghim")),
+                        ("all", t("common.all")),
+                        ("text", t("overlay.text")),
+                        ("image", t("common.images")),
+                        ("pinned", t("common.pinned")),
                     ];
                     for (key, lbl) in filters {
                         let active = self.filter_kind == key;
@@ -935,10 +926,7 @@ impl ClipboardDrawerState {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(40.0);
                                 ui.label(
-                                    RichText::new(tr(
-                                        "No matching clipboard items found.",
-                                        "Không có mục Clipboard nào phù hợp.",
-                                    ))
+                                    RichText::new(t("overlay.no_matching_clipboard_items_found"))
                                     .size(13.5)
                                     .color(p.text_muted),
                                 );
@@ -960,9 +948,9 @@ impl ClipboardDrawerState {
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
                                             let kind_badge = if item.kind == "image" {
-                                                tr("🖼 Image", "🖼 Ảnh")
+                                                t("overlay.image")
                                             } else {
-                                                tr("📝 Text", "📝 Văn bản")
+                                                t("common.text")
                                             };
                                             badge_pill(
                                                 ui,
@@ -991,10 +979,7 @@ impl ClipboardDrawerState {
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
                                                     if danger_button(ui, "🗑")
-                                                        .on_hover_text(tr(
-                                                            "Delete item",
-                                                            "Xóa mục này",
-                                                        ))
+                                                        .on_hover_text(t("overlay.delete_item"))
                                                         .clicked()
                                                     {
                                                         action_delete = Some(item.id);
@@ -1006,7 +991,7 @@ impl ClipboardDrawerState {
                                                     }
                                                     if primary_button(
                                                         ui,
-                                                        tr("Paste ↵", "Dán ↵"),
+                                                        t("overlay.paste"),
                                                     )
                                                     .clicked()
                                                     {
@@ -1118,7 +1103,7 @@ impl ClipboardDrawerState {
                     let can_prev = self.page > 1;
                     let can_next = self.page < self.page_result.total_pages;
                     if ui
-                        .add_enabled(can_prev, egui::Button::new(tr("◀ Prev", "◀ Trước")))
+                        .add_enabled(can_prev, egui::Button::new(t("common.prev")))
                         .clicked()
                     {
                         self.page = self.page.saturating_sub(1).max(1);
@@ -1128,7 +1113,7 @@ impl ClipboardDrawerState {
                     ui.label(
                         RichText::new(format!(
                             "{} {} / {}",
-                            tr("Page", "Trang"),
+                            t("common.page"),
                             self.page_result.page,
                             self.page_result.total_pages
                         ))
@@ -1136,7 +1121,7 @@ impl ClipboardDrawerState {
                         .color(p.text_secondary),
                     );
                     if ui
-                        .add_enabled(can_next, egui::Button::new(tr("Next ▶", "Tiếp ▶")))
+                        .add_enabled(can_next, egui::Button::new(t("overlay.next")))
                         .clicked()
                     {
                         self.page += 1;
@@ -1228,17 +1213,14 @@ impl AltTabOverlayState {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(tr(
-                            "❐ Window Switcher (Alt-Tab Live Preview)",
-                            "❐ Chuyển đổi Cửa sổ độc lập (Alt-Tab Live Preview)",
-                        ))
+                        RichText::new(t("overlay.window_switcher_alt_tab_live"))
                         .size(14.5)
                         .strong()
                         .color(p.text_primary),
                     );
                     badge_pill(
                         ui,
-                        &format!("{} {}", self.windows.len(), tr("Windows", "Cửa sổ")),
+                        &format!("{} {}", self.windows.len(), t("overlay.windows")),
                         p.accent_text,
                         p.accent_soft,
                     );
@@ -1254,10 +1236,7 @@ impl AltTabOverlayState {
                     ui.vertical_centered(|ui| {
                         ui.add_space(120.0);
                         ui.label(
-                            RichText::new(tr(
-                                "No open application windows on this Space.",
-                                "Không có cửa sổ ứng dụng nào đang mở.",
-                            ))
+                            RichText::new(t("overlay.no_open_application_windows_space"))
                             .size(14.0)
                             .color(p.text_muted),
                         );

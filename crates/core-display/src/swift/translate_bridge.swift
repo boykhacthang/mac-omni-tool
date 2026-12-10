@@ -119,7 +119,7 @@ private func waitForAsync(_ timeout: TimeInterval, _ work: @escaping (@escaping 
 public func omniSwiftTranslationCapability(_ targetPtr: UnsafePointer<CChar>) -> Int32 {
     if #available(macOS 26.0, *) {
         let targetRaw = String(cString: targetPtr).trimmingCharacters(in: .whitespacesAndNewlines)
-        let target = targetRaw.isEmpty ? "vi" : targetRaw
+        let target = normalizeIsoLang(targetRaw.isEmpty ? "vi" : targetRaw)
         let av = LanguageAvailability()
         let lock = NSLock()
         var installedCount: Int32 = 0
@@ -129,7 +129,13 @@ public func omniSwiftTranslationCapability(_ targetPtr: UnsafePointer<CChar>) ->
             Task.detached {
                 var ins: Int32 = 0
                 var sup: Int32 = 0
-                for src in ["en", "ja", "zh", "ko", "vi"] where src != target {
+                for src in ["en", "ja", "zh-Hans", "zh-Hant", "ko", "vi"] where src != target {
+                    if (src == "zh-Hans" && target == "zh-Hant")
+                        || (src == "zh-Hant" && target == "zh-Hans")
+                    {
+                        ins += 1
+                        continue
+                    }
                     let key = "\(src)->\(target)"
                     let st = await av.status(
                         from: Locale.Language(identifier: src),
@@ -163,11 +169,16 @@ public func omniSwiftTranslationCapability(_ targetPtr: UnsafePointer<CChar>) ->
     }
 }
 
-private func normalizeIsoLang(_ code: String) -> String {
-    let lower = code.lowercased()
+internal func normalizeIsoLang(_ code: String) -> String {
+    let lower = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if lower.hasPrefix("ja") { return "ja" }
     if lower.hasPrefix("vi") { return "vi" }
-    if lower.hasPrefix("zh") { return "zh" }
+    if lower.hasPrefix("zh") {
+        if lower.contains("hant") || lower.contains("tw") || lower.contains("hk") || lower.contains("mo") {
+            return "zh-Hant"
+        }
+        return "zh-Hans"
+    }
     if lower.hasPrefix("ko") { return "ko" }
     if lower.hasPrefix("en") { return "en" }
     if lower.hasPrefix("fr") { return "fr" }
@@ -213,11 +224,20 @@ public func omniSwiftDetectLang(_ textPtr: UnsafePointer<CChar>) -> UnsafeMutabl
     rec.processString(text)
     if let dom = rec.dominantLanguage, dom != .undetermined {
         let code = normalizeIsoLang(dom.rawValue)
-        if code == "und" && hasHan { return strdup("zh") }
+        if code == "zh-Hans" || code == "zh-Hant" {
+            return strdup(code)
+        }
+        if hasHan && code == "und" {
+            let simp = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
+            return strdup(simp != text ? "zh-Hant" : "zh-Hans")
+        }
         return strdup(code)
     }
 
-    if hasHan { return strdup("zh") }
+    if hasHan {
+        let simp = text.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? text
+        return strdup(simp != text ? "zh-Hant" : "zh-Hans")
+    }
     return strdup("en")
 }
 
@@ -296,6 +316,42 @@ public func omniSwiftTranslateStream(
             "source": sourceCode,
             "target": targetCode,
             "translations": lines
+        ])
+    }
+
+    // Instant offline Simplified <-> Traditional Chinese conversion via Foundation ICU StringTransform
+    // (Apple Translation.framework marks zh-Hans <-> zh-Hant as unsupported directly).
+    if (sourceCode == "zh-Hans" && targetCode == "zh-Hant")
+        || (sourceCode == "zh-Hant" && targetCode == "zh-Hans")
+    {
+        let transform = StringTransform(
+            sourceCode == "zh-Hans" ? "Simplified-Traditional" : "Traditional-Simplified"
+        )
+        var converted: [String] = []
+        converted.reserveCapacity(lines.count)
+        for (idx, line) in lines.enumerated() {
+            let out = line.applyingTransform(transform, reverse: false) ?? line
+            converted.append(out)
+            if let cb = onLine {
+                let keepGoing = out.withCString { cstr in
+                    cb(Int32(idx), cstr, userCtx)
+                }
+                if keepGoing == 0 {
+                    return encodeJsonString([
+                        "ok": false,
+                        "code": "cancelled",
+                        "source": sourceCode,
+                        "target": targetCode,
+                        "error": "cancelled"
+                    ])
+                }
+            }
+        }
+        return encodeJsonString([
+            "ok": true,
+            "source": sourceCode,
+            "target": targetCode,
+            "translations": converted
         ])
     }
 

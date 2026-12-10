@@ -102,6 +102,18 @@ pub enum AppUserEvent {
         layout: String,
     },
     HideEdgeSnapPreview,
+    SelectionMouseUp {
+        x: f64,
+        y: f64,
+        click_count: i64,
+        drag_dist: f64,
+    },
+    SelectionPointerOutsideCheck {
+        x: f64,
+        y: f64,
+    },
+    HideSelectionPopup,
+    TriggerPastePlainText,
     HideAllOverlays,
     ShowLauncher,
     ToggleLauncher,

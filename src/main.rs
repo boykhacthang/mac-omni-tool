@@ -14,7 +14,7 @@ use crate::gpu_ui::{
     screenshot::ScreenshotOverlayManager,
     GpuContext, WindowGpuSurface,
 };
-use crate::i18n::{init_ui_prefs, set_lang, set_theme, tr};
+use crate::i18n::{init_ui_prefs, set_lang, set_theme, t};
 use crate::macos_window::{
     disable_macos_window_restoration, enable_overlay_accepts_first_mouse,
     focus_and_elevate_macos_window, get_display_menubar_offset_y, hide_edge_snap_preview_window,
@@ -42,6 +42,7 @@ use egui_winit::winit::{
 use std::sync::Arc;
 
 static LAST_MAIN_HEARTBEAT_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+static SELECTION_POPUP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Suppress a follow-up `ToggleMenuBarPopover` (dispatched on `MouseUp` from the Menu Bar icon)
 /// if `mini_window` was just auto-hidden on `MouseDown` (outside-click or focus loss) at the same
@@ -1075,6 +1076,9 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                 self.hide_mini_popover();
                 self.hide_clipboard_drawer();
                 self.hide_alttab_overlay();
+                SELECTION_POPUP_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                core_display::hide_selection_popup();
+                core_input::set_selection_popup_visible(false);
 
                 let prev_pid = core_window::frontmost_application_pid();
                 let mouse_disp = core_display::get_display_at_mouse_cursor();
@@ -1338,19 +1342,13 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                 eprintln!("[screenshot] ScreenshotCaptureFailed triggered!");
                 self.hide_mini_popover();
                 self.dashboard_ui.switch_tab(DashboardTab::Settings);
-                self.dashboard_ui.show_toast(tr(
-                    "⚠️ Please grant Screen Recording permission in Settings → macOS Permissions.",
-                    "⚠️ Vui lòng cấp quyền Ghi màn hình (Screen Recording) trong mục Cài đặt.",
-                ));
+                self.dashboard_ui.show_toast(t("app.please_grant_screen_recording_permission"));
                 self.show_main_dashboard();
             }
             AppUserEvent::FullscreenInstantCopied { display_name } => {
                 self.dashboard_ui.show_toast(format!(
                     "📸 {} ({})",
-                    tr(
-                        "Captured fullscreen & copied to Clipboard!",
-                        "Đã chụp toàn màn hình & Copy vào Clipboard!"
-                    ),
+                    t("app.captured_fullscreen_copied_clipboard"),
                     display_name
                 ));
                 if let Some(main) = &self.main_surface {
@@ -1422,7 +1420,62 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                     hide_edge_snap_preview_window();
                 }
             }
+            AppUserEvent::SelectionPointerOutsideCheck { x, y } => {
+                if core_display::hide_selection_popup_if_outside(x, y) {
+                    core_input::set_selection_popup_visible(false);
+                }
+            }
+            AppUserEvent::HideSelectionPopup => {
+                SELECTION_POPUP_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                core_display::hide_selection_popup();
+                core_input::set_selection_popup_visible(false);
+            }
+            AppUserEvent::SelectionMouseUp { x, y, .. } => {
+                if core_display::is_selection_popup_visible()
+                    && core_display::is_point_in_selection_popup(x, y)
+                {
+                    return;
+                }
+                let my_seq =
+                    SELECTION_POPUP_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                let cfg = core_input::get_input_config();
+                if !cfg.selection_popup_enabled {
+                    return;
+                }
+                let popup_strings_json = crate::i18n::selection_popup_strings_json();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(65));
+                    if SELECTION_POPUP_SEQ.load(std::sync::atomic::Ordering::SeqCst) != my_seq {
+                        return;
+                    }
+                    if core_window::was_recent_window_drag_within_ms(450) {
+                        return;
+                    }
+                    core_clipboard::set_pasteboard_capture_suppressed(true);
+                    let shown = core_display::try_show_selection_popup_at(
+                        x,
+                        y,
+                        &cfg.live_translate_target_lang,
+                        cfg.selection_popup_prefer_chrome,
+                        &cfg.selection_popup_excluded_apps,
+                        &popup_strings_json,
+                    );
+                    core_clipboard::set_pasteboard_capture_suppressed(false);
+                    core_input::set_selection_popup_visible(shown);
+                });
+            }
+            AppUserEvent::TriggerPastePlainText => {
+                std::thread::spawn(|| {
+                    if core_clipboard::strip_pasteboard_to_plain_text() {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        core_input::post_synthetic_key_combo(9, core_input::ffi::FLAG_COMMAND);
+                    }
+                });
+            }
             AppUserEvent::HideAllOverlays => {
+                SELECTION_POPUP_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                core_display::hide_selection_popup();
+                core_input::set_selection_popup_visible(false);
                 unsafe {
                     hide_edge_snap_preview_window();
                 }
@@ -1835,6 +1888,28 @@ fn main() {
         }
         core_input::UiOverlayEvent::HideEdgeSnapPreview => {
             let _ = tap_proxy.send_event(AppUserEvent::HideEdgeSnapPreview);
+        }
+        core_input::UiOverlayEvent::SelectionMouseUp {
+            x,
+            y,
+            click_count,
+            drag_dist,
+        } => {
+            let _ = tap_proxy.send_event(AppUserEvent::SelectionMouseUp {
+                x,
+                y,
+                click_count,
+                drag_dist,
+            });
+        }
+        core_input::UiOverlayEvent::SelectionPointerOutsideCheck { x, y } => {
+            let _ = tap_proxy.send_event(AppUserEvent::SelectionPointerOutsideCheck { x, y });
+        }
+        core_input::UiOverlayEvent::HideSelectionPopup => {
+            let _ = tap_proxy.send_event(AppUserEvent::HideSelectionPopup);
+        }
+        core_input::UiOverlayEvent::TriggerPastePlainText => {
+            let _ = tap_proxy.send_event(AppUserEvent::TriggerPastePlainText);
         }
         core_input::UiOverlayEvent::ToggleMainDashboard => {
             let _ = tap_proxy.send_event(AppUserEvent::ToggleLauncher);

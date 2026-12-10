@@ -7,9 +7,10 @@ use crate::gpu_ui::{
     two_columns_with_divider,
 };
 use crate::i18n::{
-    is_light_theme, is_vi, set_lang, set_theme, tr, translate_chord_action, translate_menubar_mode,
-    translate_mouse_action, translate_single_space_fallback, CHORD_ACTION_OPTIONS,
-    MENUBAR_MODE_OPTIONS, MOUSE_ACTION_OPTIONS, SINGLE_SPACE_FALLBACK_OPTIONS,
+    available_locales, current_locale_meta, is_light_theme, set_lang, set_theme, t,
+    translate_chord_action, translate_menubar_mode, translate_mouse_action,
+    translate_single_space_fallback, CHORD_ACTION_OPTIONS, MENUBAR_MODE_OPTIONS,
+    MOUSE_ACTION_OPTIONS, SINGLE_SPACE_FALLBACK_OPTIONS,
 };
 use crate::updater::CURRENT_VERSION;
 use egui::{ComboBox, FontId, Margin, RichText, Rounding, Stroke};
@@ -33,24 +34,18 @@ impl DashboardState {
                         .arg("https://github.com/boykhacthang/mac-omni-tool")
                         .spawn();
                 }
-                if secondary_button(ui, tr(" About", " Giới thiệu")).clicked() {
+                if secondary_button(ui, t("settings.about")).clicked() {
                     self.show_about_modal = true;
                 }
             },
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr(
-                        "Settings, Shortcuts & System Permissions",
-                        "Cài đặt, Phím tắt & Quyền Hệ thống",
-                    ))
+                    RichText::new(t("settings.settings_shortcuts_system_permissions"))
                     .size(16.5)
                     .strong()
                     .color(p.text_primary),
-                    tr(
-                        "Configure global shortcuts, Menu Bar status item, background mode, Launch at Login, and macOS TCC permissions.",
-                        "Quản lý tập trung toàn bộ phím tắt, thanh Menu Bar, tự khởi động cùng macOS và quyền hệ thống.",
-                    ),
+                    t("settings.configure_global_shortcuts_menu_bar"),
                 );
             },
         );
@@ -69,7 +64,7 @@ impl DashboardState {
                     if secondary_button(
                         ui,
                         if show_full_quick_btns {
-                            tr("📋 Open Clipboard", "📋 Mở Clipboard")
+                            t("settings.open_clipboard")
                         } else {
                             "📋 Clipboard"
                         },
@@ -79,13 +74,13 @@ impl DashboardState {
                         let _ = proxy.send_event(AppUserEvent::ToggleClipboardDrawer);
                     }
                     if show_full_quick_btns {
-                        if secondary_button(ui, tr("⚡ Full + Copy", "⚡ Chụp + Copy")).clicked() {
+                        if secondary_button(ui, t("common.full_plus_copy")).clicked() {
                             let _ = proxy.send_event(AppUserEvent::TriggerFullscreenScreenshot {
                                 display_id: 0,
                                 instant_copy: true,
                             });
                         }
-                        if secondary_button(ui, tr("🖼 Full + Edit", "🖼 Chụp màn + Sửa"))
+                        if secondary_button(ui, t("common.full_plus_edit"))
                             .clicked()
                         {
                             let _ = proxy.send_event(AppUserEvent::TriggerFullscreenScreenshot {
@@ -94,20 +89,20 @@ impl DashboardState {
                             });
                         }
                     }
-                    if primary_button(ui, tr("✂ Capture Region", "✂ Chụp vùng")).clicked() {
+                    if primary_button(ui, t("common.capture_region")).clicked() {
                         let _ = proxy.send_event(AppUserEvent::TriggerScreenshotOverlay);
                     }
                 } else if all_perms_ok {
                     badge_pill(
                         ui,
-                        tr("✓ All Permissions Granted", "✓ Đã cấp đủ quyền"),
+                        t("settings.all_permissions_granted"),
                         p.success,
                         p.success_soft,
                     );
                 } else {
                     badge_pill(
                         ui,
-                        tr("⚠ Missing Permissions", "⚠ Thiếu quyền hệ thống"),
+                        t("settings.missing_permissions"),
                         p.warning,
                         p.warning_soft,
                     );
@@ -119,7 +114,7 @@ impl DashboardState {
                         if pill_tab_button(
                             ui,
                             self.settings_subtab == SettingsSubTab::Shortcuts,
-                            tr("⌨ Shortcuts & Features", "⌨ Phím tắt & Tính năng"),
+                            t("settings.shortcuts_features"),
                         )
                         .clicked()
                         {
@@ -128,10 +123,7 @@ impl DashboardState {
                         if pill_tab_button(
                             ui,
                             self.settings_subtab == SettingsSubTab::System,
-                            tr(
-                                "🛡 System, Permissions & About",
-                                "🛡 Hệ thống, Quyền & Giới thiệu",
-                            ),
+                            t("settings.system_permissions_about"),
                         )
                         .clicked()
                         {
@@ -159,10 +151,7 @@ impl DashboardState {
                 let preview_text = if !self.input_cfg.menubar_enabled
                     || self.input_cfg.menubar_display_mode == "hidden"
                 {
-                    tr(
-                        "Hidden (Running silently)",
-                        "Đang ẩn trên Menu Bar",
-                    )
+                    t("settings.hidden_running_silently")
                     .to_string()
                 } else {
                     match self.input_cfg.menubar_display_mode.as_str() {
@@ -221,7 +210,7 @@ impl DashboardState {
                                 );
                             });
                         ui.label(
-                            RichText::new(tr("Preview:", "Xem trước:"))
+                            RichText::new(t("settings.preview"))
                                 .size(11.5)
                                 .color(p.text_muted),
                         );
@@ -229,16 +218,10 @@ impl DashboardState {
                     |ui| {
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "❖ Menu Bar (Status Bar) & Background Mode",
-                                "❖ Thanh Menu Bar (Status Bar) & Chạy ngầm",
-                            ))
+                            RichText::new(t("settings.menu_bar_status_bar_background"))
                             .size(14.0)
                             .strong(),
-                            tr(
-                                "Customize the icon and live hardware telemetry displayed next to the macOS clock, or hide the icon completely while keeping hotkeys active.",
-                                "Tùy chỉnh biểu tượng, thông số hiển thị trên thanh Menu Bar góc phải trên màn hình (cạnh Đồng hồ), hoặc ẩn hoàn toàn.",
-                            ),
+                            t("settings.customize_icon_live_hardware_telemetry"),
                         );
                     },
                 );
@@ -260,7 +243,7 @@ impl DashboardState {
                     thin_divider(ui);
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
-                            RichText::new(tr("Custom metrics:", "Chọn thành phần:"))
+                            RichText::new(t("settings.custom_metrics"))
                                 .size(11.5)
                                 .strong()
                                 .color(p.accent_text),
@@ -268,7 +251,7 @@ impl DashboardState {
                         if ui
                             .checkbox(
                                 &mut self.input_cfg.menubar_show_temp,
-                                tr("🌡 Temp (°C)", "🌡 Nhiệt độ (°C)"),
+                                t("settings.temp_c"),
                             )
                             .changed()
                         {
@@ -289,7 +272,7 @@ impl DashboardState {
                         if ui
                             .checkbox(
                                 &mut self.input_cfg.menubar_show_net,
-                                tr("🌐 Net Speed", "🌐 Tốc độ mạng"),
+                                t("settings.net_speed"),
                             )
                             .changed()
                         {
@@ -375,10 +358,10 @@ impl DashboardState {
                     |ui| {
                         let status_arc = self.config_io_status.clone();
                         let ctx_clone = ui.ctx().clone();
-                        if secondary_button(ui, tr("📥 Import Config (.json)", "📥 Nhập Cấu hình (.json)"))
+                        if secondary_button(ui, t("settings.import_config_json"))
                             .clicked()
                         {
-                            let msg_ok_prefix = tr("Imported config from", "Đã khôi phục cấu hình từ");
+                            let msg_ok_prefix = t("settings.imported_config");
                             std::thread::spawn(move || {
                                 let res = match crate::config_io::import_config_with_dialog() {
                                     Ok(Some(path)) => Ok(format!("{}: {}", msg_ok_prefix, path)),
@@ -392,10 +375,10 @@ impl DashboardState {
 
                         let status_arc2 = self.config_io_status.clone();
                         let ctx_clone2 = ui.ctx().clone();
-                        if primary_button(ui, tr("📤 Export Config (.json)", "📤 Xuất Cấu hình (.json)"))
+                        if primary_button(ui, t("settings.export_config_json"))
                             .clicked()
                         {
-                            let msg_ok_prefix = tr("Exported config to", "Đã xuất cấu hình ra");
+                            let msg_ok_prefix = t("settings.exported_config");
                             std::thread::spawn(move || {
                                 let res = match crate::config_io::export_config_with_dialog() {
                                     Ok(Some(path)) => Ok(format!("{}: {}", msg_ok_prefix, path)),
@@ -410,17 +393,11 @@ impl DashboardState {
                     |ui| {
                         label_with_tip(
                             ui,
-                            RichText::new(tr(
-                                "💾 Backup & Restore Configuration",
-                                "💾 Sao lưu & Khôi phục Cấu hình",
-                            ))
+                            RichText::new(t("settings.backup_restore_configuration"))
                             .size(13.0)
                             .strong()
                             .color(p.text_primary),
-                            tr(
-                                "Export or import shortcuts, mouse profiles, clipboard privacy rules, and duplicate exclusions as a single JSON file.",
-                                "Xuất hoặc nhập toàn bộ phím tắt, hồ sơ chuột rời, loại trừ Clipboard và thư mục quét trùng thành 1 file JSON.",
-                            ),
+                            t("settings.export_import_shortcuts_mouse_profiles"),
                         );
                     },
                 );
@@ -463,16 +440,10 @@ impl DashboardState {
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr(
-                        "Show on macOS Menu Bar",
-                        "Hiển thị trên thanh Menu Bar",
-                    ))
+                    RichText::new(t("settings.show_macos_menu_bar"))
                     .size(12.5)
                     .strong(),
-                    tr(
-                        "Turn off to hide the Menu Bar icon while keeping background shortcuts active.",
-                        "Tắt để ẩn hoàn toàn icon trên thanh Menu Bar (cạnh Đồng hồ) nhưng vẫn chạy ngầm.",
-                    ),
+                    t("settings.turn_off_hide_menu_bar"),
                 );
             },
         );
@@ -510,16 +481,10 @@ impl DashboardState {
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr(
-                        "Menu Bar Telemetry Mode",
-                        "Chế độ nội dung Menu Bar",
-                    ))
+                    RichText::new(t("settings.menu_bar_telemetry_mode"))
                     .size(12.5)
                     .strong(),
-                    tr(
-                        "Select which hardware metrics to display next to the Menu Bar icon.",
-                        "Chọn thông số muốn theo dõi nhanh trên thanh Menu Bar.",
-                    ),
+                    t("settings.select_which_hardware_metrics_display"),
                 );
             },
         );
@@ -532,13 +497,13 @@ impl DashboardState {
             ui,
             |ui| {
                 let icons = [
-                    ("❖", tr("❖ Diamond (Omni)", "❖ Kim cương (Omni)")),
+                    ("❖", t("settings.diamond_omni")),
                     ("⌘", "⌘ Command"),
-                    ("⚡", tr("⚡ Bolt", "⚡ Tia chớp")),
-                    ("🖥", tr("🖥 Display", "🖥 Màn hình")),
-                    ("🎛", tr("🎛 Sliders", "🎛 Điều khiển")),
-                    ("●", tr("● Dot", "● Chấm tròn")),
-                    ("none", tr("No Icon (Text Only)", "Không hiện icon")),
+                    ("⚡", t("settings.bolt")),
+                    ("🖥", t("settings.display")),
+                    ("🎛", t("settings.sliders")),
+                    ("●", t("settings.dot")),
+                    ("none", t("settings.no_icon_text_only")),
                 ];
                 ComboBox::from_id_salt("settings_mb_icon_combo")
                     .width(combo_w)
@@ -572,13 +537,10 @@ impl DashboardState {
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr("Menu Bar Status Icon", "Biểu tượng trên Menu Bar"))
+                    RichText::new(t("settings.menu_bar_status_icon"))
                         .size(12.5)
                         .strong(),
-                    tr(
-                        "Prefix symbol displayed before telemetry text on the macOS Menu Bar.",
-                        "Ký hiệu biểu tượng đứng trước thông số trên thanh Menu Bar.",
-                    ),
+                    t("settings.prefix_symbol_displayed_before_telemetry"),
                 );
             },
         );
@@ -596,16 +558,10 @@ impl DashboardState {
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr(
-                        "Keep Running When Closing Window (🔴)",
-                        "Thu về chạy ngầm khi bấm Đóng (🔴)",
-                    ))
+                    RichText::new(t("settings.keep_running_when_closing_window"))
                     .size(12.5)
                     .strong(),
-                    tr(
-                        "Closing the main window hides the app and suspends GPU memory (~26 MB RAM) while keeping all hotkeys, Mouse & Clipboard active.",
-                        "Đóng cửa sổ chính sẽ ẩn App và giải phóng GPU (~26 MB RAM), giữ nguyên mọi phím tắt & chuột rời.",
-                    ),
+                    t("settings.closing_main_window_hides_app"),
                 );
             },
         );
@@ -623,16 +579,10 @@ impl DashboardState {
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr(
-                        "🚀 Features & Global Shortcuts",
-                        "🚀 Tính năng & Phím tắt Toàn cục",
-                    ))
+                    RichText::new(t("settings.features_global_shortcuts"))
                     .size(14.0)
                     .strong(),
-                    tr(
-                        "Click any shortcut pill and press a new key combination on your keyboard (Press Esc to cancel).",
-                        "Nhấp vào ô phím tắt bất kỳ rồi nhấn tổ hợp phím mới trên bàn phím để thay đổi (Nhấn Esc để hủy).",
-                    ),
+                    t("settings.click_any_shortcut_pill_press"),
                 );
             },
         );
@@ -657,16 +607,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Toggle Main Window (Dashboard)",
-                            "Mở / Ẩn Cửa sổ Chính (Dashboard)",
-                        ))
+                        RichText::new(t("settings.toggle_main_window_dashboard"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Global shortcut to summon or hide the main Mac Omni Tool window anytime, even when the Menu Bar icon is hidden.",
-                            "Gọi nhanh cửa sổ chính bất kỳ lúc nào ngay cả khi đã ẩn biểu tượng trên thanh Menu Bar.",
-                        ),
+                        t("settings.global_shortcut_summon_hide_main"),
                     );
                 },
             );
@@ -690,23 +634,17 @@ impl DashboardState {
                             "screenshot_shortcut".to_string(),
                         ));
                     }
-                    if secondary_button(ui, tr("✂ Test", "✂ Thử")).clicked() {
+                    if secondary_button(ui, t("settings.test_2")).clicked() {
                         let _ = proxy.send_event(AppUserEvent::TriggerScreenshotOverlay);
                     }
                 },
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Region Screenshot (Multi-Monitor)",
-                            "Chụp màn hình Vùng chọn (Đa màn hình)",
-                        ))
+                        RichText::new(t("settings.region_screenshot_multi_monitor"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Drag a custom region on any display and annotate with arrows, rectangles, text, or pixelate blur.",
-                            "Kéo chọn vùng bất kỳ trên mọi màn hình, hỗ trợ vẽ mũi tên, khung chữ nhật, viết chữ và làm mờ.",
-                        ),
+                        t("settings.drag_custom_region_any_display"),
                     );
                 },
             );
@@ -731,7 +669,7 @@ impl DashboardState {
                             "screenshot_fullscreen_edit_shortcut".to_string(),
                         ));
                     }
-                    if secondary_button(ui, tr("🖼 Test", "🖼 Thử")).clicked() {
+                    if secondary_button(ui, t("settings.test_3")).clicked() {
                         let _ = proxy.send_event(AppUserEvent::TriggerFullscreenScreenshot {
                             display_id: 0,
                             instant_copy: false,
@@ -741,16 +679,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Fullscreen Screenshot + Annotate",
-                            "Chụp Toàn màn hình + Chú thích",
-                        ))
+                        RichText::new(t("settings.fullscreen_screenshot_plus_annotate"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Captures the entire active display and opens the annotation toolbar immediately.",
-                            "Chụp toàn bộ màn hình tại vị trí chuột và mở ngay thanh công cụ vẽ chú thích.",
-                        ),
+                        t("settings.captures_entire_active_display_opens"),
                     );
                 },
             );
@@ -775,7 +707,7 @@ impl DashboardState {
                             "screenshot_fullscreen_copy_shortcut".to_string(),
                         ));
                     }
-                    if secondary_button(ui, tr("⚡ Test", "⚡ Thử")).clicked() {
+                    if secondary_button(ui, t("settings.test")).clicked() {
                         let _ = proxy.send_event(AppUserEvent::TriggerFullscreenScreenshot {
                             display_id: 0,
                             instant_copy: true,
@@ -785,16 +717,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Fullscreen Screenshot + Instant Copy",
-                            "Chụp Toàn màn hình + Copy ngay",
-                        ))
+                        RichText::new(t("settings.fullscreen_screenshot_plus_instant_copy"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Captures the active display and copies the PNG image directly into your Clipboard.",
-                            "Chụp tức thì toàn màn hình đang làm việc và lưu thẳng ảnh PNG vào Clipboard.",
-                        ),
+                        t("settings.captures_active_display_copies_png"),
                     );
                 },
             );
@@ -821,16 +747,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Screenshot Save Folder",
-                            "Thư mục Lưu Ảnh chụp",
-                        ))
+                        RichText::new(t("settings.screenshot_save_folder"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Directory where screenshot PNG files are saved when clicking Save PNG or pressing Cmd+S.",
-                            "Thư mục lưu file ảnh chụp màn hình khi bấm nút Lưu PNG hoặc phím tắt Cmd+S.",
-                        ),
+                        t("settings.directory_where_screenshot_png_files"),
                     );
                 },
             );
@@ -845,30 +765,24 @@ impl DashboardState {
                 ui,
                 |ui| {
                     if secondary_button(ui, "📋 Copy")
-                        .on_hover_text(tr(
-                            "Copy this folder path",
-                            "Sao chép đường dẫn này",
-                        ))
+                        .on_hover_text(t("settings.copy_folder_path"))
                         .clicked()
                     {
                         copy_clicked = true;
                     }
-                    if secondary_button(ui, tr("↗ Open", "↗ Mở"))
-                        .on_hover_text(tr(
-                            "Open this folder in Finder",
-                            "Mở thư mục này trong Finder",
-                        ))
+                    if secondary_button(ui, t("settings.open"))
+                        .on_hover_text(t("settings.open_folder_finder"))
                         .clicked()
                     {
                         open_clicked = true;
                     }
-                    if secondary_button(ui, tr("📁 Browse...", "📁 Chọn...")).clicked() {
+                    if secondary_button(ui, t("settings.browse")).clicked() {
                         browse_clicked = true;
                     }
                 },
                 |ui| {
                     ui.label(
-                        RichText::new(tr("Path:", "Đường dẫn:"))
+                        RichText::new(t("settings.path"))
                             .size(11.5)
                             .color(p.text_secondary),
                     );
@@ -917,16 +831,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Ask Where to Save Each Time",
-                            "Hỏi vị trí lưu mỗi lần chụp",
-                        ))
+                        RichText::new(t("settings.ask_where_save_each_time"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "When enabled, a native Save Dialog opens after capturing to choose folder and filename. When disabled, saves immediately without prompts.",
-                            "Khi bật, hộp thoại Lưu file sẽ hiện sau khi chụp để chọn thư mục và đặt tên. Khi tắt, ảnh sẽ lưu tự động ngay lập tức.",
-                        ),
+                        t("settings.when_enabled_native_save_dialog"),
                     );
                 },
             );
@@ -943,17 +851,21 @@ impl DashboardState {
                     }
                     let cur_lbl = match self.input_cfg.live_translate_target_lang.as_str() {
                         "en" => "English (en)",
-                        "ja" => "日本語 (ja)",
+                        "ja" => "Tiếng Nhật (ja)",
+                        "zh-Hans" => "Trung Giản thể (zh-Hans)",
+                        "zh-Hant" => "Trung Phồn thể (zh-Hant)",
                         _ => "Tiếng Việt (vi)",
                     };
                     egui::ComboBox::from_id_salt("live_translate_target_combo")
-                        .width(136.0)
+                        .width(176.0)
                         .selected_text(cur_lbl)
                         .show_ui(ui, |ui| {
                             for (code, label) in [
                                 ("vi", "Tiếng Việt (vi)"),
                                 ("en", "English (en)"),
-                                ("ja", "日本語 (ja)"),
+                                ("ja", "Tiếng Nhật (ja)"),
+                                ("zh-Hans", "Trung Giản thể (zh-Hans)"),
+                                ("zh-Hant", "Trung Phồn thể (zh-Hant)"),
                             ] {
                                 if ui
                                     .selectable_value(
@@ -971,16 +883,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "🌐 Live Region Translate (OCR + Translate)",
-                            "🌐 Dịch trực tiếp khi chụp vùng (OCR + Dịch)",
-                        ))
+                        RichText::new(t("settings.live_region_translate_ocr_plus"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Detects EN/JA text inside screenshot selection via Vision OCR and translates offline to your target language directly on screen (Cmd+T).",
-                            "Tự nhận diện chữ Anh/Nhật trong vùng chụp bằng Vision OCR và dịch offline sang ngôn ngữ đã chọn ngay trên màn hình (Cmd+T).",
-                        ),
+                        t("settings.detects_en_ja_zh_ko"),
                     );
                 },
             );
@@ -1002,10 +908,7 @@ impl DashboardState {
                     },
                     |ui| {
                         ui.label(
-                            RichText::new(tr(
-                                "Auto-translate immediately after dragging selection",
-                                "Tự động dịch ngay sau khi kéo chọn vùng",
-                            ))
+                            RichText::new(t("settings.auto_translate_immediately_after_dragging"))
                             .size(12.0)
                             .color(p.text_secondary),
                         );
@@ -1020,7 +923,7 @@ impl DashboardState {
                                 core_display::TranslationCapabilityKind::ReadyOffline => {
                                     badge_pill(
                                         ui,
-                                        tr("✓ Apple Translation Ready", "✓ Apple Translation Sẵn sàng"),
+                                        t("settings.apple_translation_ready"),
                                         p.success,
                                         p.success_soft,
                                     );
@@ -1036,19 +939,19 @@ impl DashboardState {
                                 core_display::TranslationCapabilityKind::NeedsAppleLanguagePack => {
                                     badge_pill(
                                         ui,
-                                        tr("⚠ Language Pack Not Downloaded", "⚠ Chưa tải gói Ngôn ngữ"),
+                                        t("settings.language_pack_not_downloaded"),
                                         p.warning,
                                         p.warning_soft,
                                     );
                                     if secondary_button(
                                         ui,
-                                        tr("Open Language Settings", "Mở Cài đặt Ngôn ngữ"),
+                                        t("settings.open_language_settings"),
                                     )
                                     .clicked()
                                     {
                                         core_display::open_macos_translation_language_settings();
                                     }
-                                    if secondary_button(ui, tr("Disable Feature", "Bỏ qua tính năng"))
+                                    if secondary_button(ui, t("settings.disable_feature"))
                                         .clicked()
                                     {
                                         self.input_cfg.live_translate_enabled = false;
@@ -1058,11 +961,11 @@ impl DashboardState {
                                 core_display::TranslationCapabilityKind::UnsupportedOsAddonReady => {
                                     badge_pill(
                                         ui,
-                                        tr("✓ Offline Add-on Ready", "✓ Đã có gói Dịch Offline"),
+                                        t("settings.offline_add_ready"),
                                         p.success,
                                         p.success_soft,
                                     );
-                                    if secondary_button(ui, tr("Remove Add-on", "Xóa gói tải thêm"))
+                                    if secondary_button(ui, t("settings.remove_add"))
                                         .clicked()
                                     {
                                         let _ = core_display::remove_translation_addon();
@@ -1078,10 +981,7 @@ impl DashboardState {
                                         p.warning_soft,
                                     );
                                     ui.label(
-                                        RichText::new(tr(
-                                            "Built-in Apple Translation needs macOS 26+. Download optional offline pack (~1.1 GB) or skip this feature.",
-                                            "Apple Translation tích hợp cần macOS 26+. Có thể tải thêm gói dịch offline (~1.1 GB) hoặc bỏ qua tính năng này.",
-                                        ))
+                                        RichText::new(t("settings.built_apple_translation_needs_macos"))
                                         .size(11.5)
                                         .color(p.text_secondary),
                                     );
@@ -1091,7 +991,7 @@ impl DashboardState {
                                                 .size(11.5)
                                                 .color(p.accent),
                                         );
-                                        if secondary_button(ui, tr("Cancel", "Hủy tải")).clicked() {
+                                        if secondary_button(ui, t("settings.cancel")).clicked() {
                                             core_display::cancel_translation_addon_download();
                                         }
                                         ui.ctx()
@@ -1100,7 +1000,7 @@ impl DashboardState {
                                         if !tr_cap.addon_model_installed {
                                             if primary_button(
                                                 ui,
-                                                tr("⬇ Download Add-on (~1.1 GB)", "⬇ Tải thêm (~1.1 GB)"),
+                                                t("settings.download_add_1_1_gb"),
                                             )
                                             .clicked()
                                             {
@@ -1109,15 +1009,12 @@ impl DashboardState {
                                             }
                                         } else if !tr_cap.addon_cli_available {
                                             ui.label(
-                                                RichText::new(tr(
-                                                    "Model downloaded! Install runtime via: brew install llama.cpp",
-                                                    "Đã tải model! Chạy thêm: brew install llama.cpp",
-                                                ))
+                                                RichText::new(t("settings.model_downloaded_install_runtime_via"))
                                                 .size(11.5)
                                                 .color(p.warning),
                                             );
                                         }
-                                        if secondary_button(ui, tr("Skip Feature", "Bỏ qua tính năng"))
+                                        if secondary_button(ui, t("common.skip_feature"))
                                             .clicked()
                                         {
                                             self.input_cfg.live_translate_enabled = false;
@@ -1131,10 +1028,7 @@ impl DashboardState {
                             }
                         } else {
                             ui.label(
-                                RichText::new(tr(
-                                    "Checking Apple Translation status...",
-                                    "Đang kiểm tra Apple Translation...",
-                                ))
+                                RichText::new(t("settings.checking_apple_translation_status"))
                                 .size(11.5)
                                 .color(p.text_secondary),
                             );
@@ -1144,7 +1038,169 @@ impl DashboardState {
             }
             thin_divider(ui);
 
-            // 5. Clipboard Drawer
+            // 5. Quick Selection Action Bar
+            setting_row_split(
+                ui,
+                |ui| {
+                    if toggle_switch(ui, &mut self.input_cfg.selection_popup_enabled).changed() {
+                        *feat_changed = true;
+                    }
+                },
+                |ui| {
+                    label_with_tip(
+                        ui,
+                        RichText::new(t("settings.quick_selection_action_bar"))
+                        .size(12.5)
+                        .strong(),
+                        t("settings.shows_compact_non_activating_toolbar"),
+                    );
+                },
+            );
+            if self.input_cfg.selection_popup_enabled {
+                ui.add_space(4.0);
+                sub_card_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    setting_row_split(
+                        ui,
+                        |ui| {
+                            if toggle_switch(ui, &mut self.input_cfg.selection_popup_prefer_chrome)
+                                .changed()
+                            {
+                                *feat_changed = true;
+                            }
+                        },
+                        |ui| {
+                            ui.label(
+                                RichText::new(t("settings.prefer_google_chrome_search_maps"))
+                                .size(12.0)
+                                .color(p.text_secondary),
+                            );
+                        },
+                    );
+
+                    thin_divider(ui);
+
+                    ui.label(
+                        RichText::new(t("settings.excluded_apps_do_not_show"))
+                        .size(11.5)
+                        .strong()
+                        .color(p.text_secondary),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        let mut remove_idx: Option<usize> = None;
+                        for (idx, b) in self.input_cfg.selection_popup_excluded_apps.iter().enumerate() {
+                            if secondary_button(ui, &format!("{}  ×", b))
+                                .on_hover_text(t("common.click_remove"))
+                                .clicked()
+                            {
+                                remove_idx = Some(idx);
+                            }
+                        }
+                        if let Some(i) = remove_idx {
+                            self.input_cfg.selection_popup_excluded_apps.remove(i);
+                            *feat_changed = true;
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 28.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            let resp = ui.add_sized(
+                                [220.0, 27.0],
+                                egui::TextEdit::singleline(&mut self.selection_exclude_input)
+                                    .vertical_align(egui::Align::Center)
+                                    .hint_text("com.example.App"),
+                            );
+                            let enter_add = resp.lost_focus()
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                && !self.selection_exclude_input.trim().is_empty();
+                            if (secondary_button(ui, t("common.plus_add_bundle_id"))
+                                .clicked()
+                                || enter_add)
+                                && !self.selection_exclude_input.trim().is_empty()
+                            {
+                                let new_b = self.selection_exclude_input.trim().to_string();
+                                if !self
+                                    .input_cfg
+                                    .selection_popup_excluded_apps
+                                    .iter()
+                                    .any(|x| x.eq_ignore_ascii_case(&new_b))
+                                {
+                                    self.input_cfg.selection_popup_excluded_apps.push(new_b);
+                                    *feat_changed = true;
+                                }
+                                self.selection_exclude_input.clear();
+                            }
+                            let mut add_running: Option<String> = None;
+                            egui::ComboBox::from_id_salt("sel_popup_add_running_combo")
+                                .width(200.0)
+                                .selected_text(t("common.plus_add_running_app"))
+                                .show_ui(ui, |ui| {
+                                    if self.running_apps.is_empty() {
+                                        self.running_apps = core_input::list_running_gui_apps();
+                                    }
+                                    for app in &self.running_apps {
+                                        let lbl = format!("{} ({})", app.app_name, app.bundle_id);
+                                        if ui.selectable_label(false, lbl).clicked() {
+                                            add_running = Some(app.bundle_id.clone());
+                                        }
+                                    }
+                                });
+                            if let Some(b) = add_running {
+                                if !self
+                                    .input_cfg
+                                    .selection_popup_excluded_apps
+                                    .iter()
+                                    .any(|x| x.eq_ignore_ascii_case(&b))
+                                {
+                                    self.input_cfg.selection_popup_excluded_apps.push(b);
+                                    *feat_changed = true;
+                                }
+                            }
+                        },
+                    );
+                });
+            }
+            thin_divider(ui);
+
+            // 5b. Paste as Plain Text (strip formatting)
+            setting_row_split(
+                ui,
+                |ui| {
+                    if toggle_switch(ui, &mut self.input_cfg.paste_plain_text_enabled).changed() {
+                        *feat_changed = true;
+                    }
+                    let is_rec = matches!(
+                        &self.recording_shortcut,
+                        Some(ShortcutRecordTarget::ConfigField(f)) if f == "paste_plain_text_shortcut"
+                    );
+                    if shortcut_recorder_button(
+                        ui,
+                        &self.input_cfg.paste_plain_text_shortcut,
+                        is_rec,
+                    )
+                    .clicked()
+                    {
+                        self.recording_shortcut = Some(ShortcutRecordTarget::ConfigField(
+                            "paste_plain_text_shortcut".to_string(),
+                        ));
+                    }
+                },
+                |ui| {
+                    label_with_tip(
+                        ui,
+                        RichText::new(t("settings.paste_as_plain_text_strip"))
+                        .size(12.5)
+                        .strong(),
+                        t("settings.strips_fonts_colors_background_highlights"),
+                    );
+                },
+            );
+            thin_divider(ui);
+
+            // 6. Clipboard Drawer
             setting_row_split(
                 ui,
                 |ui| {
@@ -1167,23 +1223,17 @@ impl DashboardState {
                             "clipboard_popup_shortcut".to_string(),
                         ));
                     }
-                    if secondary_button(ui, tr("📋 Open", "📋 Mở")).clicked() {
+                    if secondary_button(ui, t("settings.open_2")).clicked() {
                         let _ = proxy.send_event(AppUserEvent::ToggleClipboardDrawer);
                     }
                 },
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Clipboard History Drawer (1,000 items)",
-                            "Ngăn kéo Lịch sử Clipboard (1,000 mục)",
-                        ))
+                        RichText::new(t("settings.clipboard_history_drawer_1_000"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Slide-out left drawer with instant search, pinned items, and click-to-paste.",
-                            "Ngăn kéo trượt bên trái màn hình giúp tìm kiếm và dán nhanh văn bản/hình ảnh đã copy.",
-                        ),
+                        t("settings.slide_out_left_drawer_instant"),
                     );
                 },
             );
@@ -1200,7 +1250,7 @@ impl DashboardState {
             |ui| {
                 if secondary_button(
                     ui,
-                    tr("Detailed Mouse Settings →", "Cấu hình chi tiết →"),
+                    t("settings.detailed_mouse_settings"),
                 )
                 .clicked()
                 {
@@ -1210,10 +1260,7 @@ impl DashboardState {
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr(
-                        "🖱 External Mouse, Scroll & F3 Key",
-                        "🖱 Chuột rời, Cuộn trang & Phím F3",
-                    ))
+                    RichText::new(t("settings.external_mouse_scroll_f3_key"))
                     .size(14.0)
                     .strong(),
                     "",
@@ -1237,16 +1284,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "External Mouse Optimization (Master)",
-                            "Tối ưu hóa Chuột rời (Công tắc tổng)",
-                        ))
+                        RichText::new(t("settings.external_mouse_optimization_master"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Master toggle for all external mouse button mappings and scroll enhancements.",
-                            "Công tắc tổng bật/tắt các tính năng hỗ trợ chuột gắn ngoài.",
-                        ),
+                        t("settings.master_toggle_all_external_mouse"),
                     );
                 },
             );
@@ -1264,16 +1305,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Reverse Scroll (External Mouse Only)",
-                            "Đảo chiều cuộn riêng cho Chuột rời",
-                        ))
+                        RichText::new(t("settings.reverse_scroll_external_mouse_only"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Inverts wheel scroll direction for external mice without affecting MacBook Trackpad natural gestures.",
-                            "Đảo chiều con lăn chuột chuẩn Windows mà KHÔNG làm ngược chiều vuốt tự nhiên của Trackpad.",
-                        ),
+                        t("settings.inverts_wheel_scroll_direction_external"),
                     );
                 },
             );
@@ -1290,16 +1325,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "120Hz Smooth Scrolling for Mouse Wheel",
-                            "Cuộn mượt 120Hz cho Chuột rời",
-                        ))
+                        RichText::new(t("settings.k_120hz_smooth_scrolling_mouse_wheel"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Eliminates notched wheel stutter on macOS with 120fps inertia interpolation.",
-                            "Khử giật khấc khi lăn bánh xe chuột thông thường với nội suy quán tính 120fps.",
-                        ),
+                        t("settings.eliminates_notched_wheel_stutter_macos"),
                     );
                 },
             );
@@ -1335,16 +1364,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Left + Right Chord Click",
-                            "Nhấn đồng thời Chuột Trái + Phải",
-                        ))
+                        RichText::new(t("settings.left_plus_right_chord_click"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Trigger Mission Control or another action by pressing Left & Right mouse buttons simultaneously.",
-                            "Gọi nhanh Mission Control hoặc hành động tùy chọn khi bấm cùng lúc 2 nút chuột Trái & Phải.",
-                        ),
+                        t("settings.trigger_mission_control_another_action"),
                     );
                 },
             );
@@ -1379,10 +1402,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Default Forward Button (Mouse 5)",
-                            "Nút Hông Trước (Mouse 5 — Tiến)",
-                        ))
+                        RichText::new(t("settings.default_forward_button_mouse_5"))
                         .size(12.5)
                         .strong(),
                         "",
@@ -1418,10 +1438,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Default Back Button (Mouse 4)",
-                            "Nút Hông Sau (Mouse 4 — Lùi)",
-                        ))
+                        RichText::new(t("settings.default_back_button_mouse_4"))
                         .size(12.5)
                         .strong(),
                         "",
@@ -1459,16 +1476,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "When Only 1 Desktop Space Is Open",
-                            "Khi chỉ có 1 Màn hình (1 Space)",
-                        ))
+                        RichText::new(t("settings.when_only_1_desktop_space"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Fallback behavior when pressing Switch Desktop Left/Right while macOS has only 1 Desktop Space.",
-                            "Hành động tự động khi nhấn nút chuyển Desktop nhưng macOS đang chỉ có 1 Màn hình.",
-                        ),
+                        t("settings.fallback_behavior_when_pressing_switch"),
                     );
                 },
             );
@@ -1491,16 +1502,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "F3 Key Opens Mission Control",
-                            "Phím F3 mở Mission Control",
-                        ))
+                        RichText::new(t("settings.f3_key_opens_mission_control"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Ideal for Windows/PC mechanical keyboards where F3 does not trigger Mission Control natively.",
-                            "Hỗ trợ bàn phím cơ Windows/PC chưa ánh xạ phím F3 sang Mission Control.",
-                        ),
+                        t("settings.ideal_windows_pc_mechanical_keyboards"),
                     );
                 },
             );
@@ -1517,16 +1522,10 @@ impl DashboardState {
             |ui| {
                 label_with_tip(
                     ui,
-                    RichText::new(tr(
-                        "⚙ Launch at Login & Appearance",
-                        "⚙ Khởi động cùng hệ thống & Ngôn ngữ",
-                    ))
+                    RichText::new(t("settings.launch_login_appearance"))
                     .size(14.0)
                     .strong(),
-                    tr(
-                        "Uses a standard macOS LaunchAgent plist in ~/Library/LaunchAgents.",
-                        "Cấu hình tự động chạy Mac Omni Tool ngầm ngay khi bạn đăng nhập vào macOS.",
-                    ),
+                    t("settings.uses_standard_macos_launchagent_plist"),
                 );
             },
         );
@@ -1547,10 +1546,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Start Automatically on macOS Login",
-                            "Tự động chạy khi khởi động macOS",
-                        ))
+                        RichText::new(t("settings.start_automatically_macos_login"))
                         .size(12.5)
                         .strong(),
                         "~/Library/LaunchAgents/com.macomnitool.app.plist",
@@ -1570,16 +1566,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Start Hidden in Background (--minimized)",
-                            "Khởi động ẩn ở chế độ chạy ngầm (--minimized)",
-                        ))
+                        RichText::new(t("settings.start_hidden_background_minimized"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Only shows on Menu Bar without opening main window on boot.",
-                            "Chỉ hiện thanh Menu Bar, không bật cửa sổ lớn khi vừa mở máy.",
-                        ),
+                        t("settings.only_shows_menu_bar_without"),
                     );
                 },
             );
@@ -1596,44 +1586,32 @@ impl DashboardState {
             setting_row_split(
                 ui,
                 |ui| {
+                    let cur_meta = current_locale_meta();
                     ComboBox::from_id_salt("settings_lang_combo")
                         .width(combo_w)
                         .truncate()
-                        .selected_text(if is_vi() {
-                            "🇻🇳 Tiếng Việt"
-                        } else {
-                            "🇬🇧 English"
-                        })
+                        .selected_text(format!("🌐 {}", cur_meta.name))
                         .show_ui(ui, |ui| {
                             ui.set_min_width(175.0);
-                            if ui.selectable_label(is_vi(), "🇻🇳 Tiếng Việt").clicked()
-                                && !is_vi()
-                            {
-                                set_lang("vi");
-                                let _ = proxy.send_event(AppUserEvent::SetAppLang(
-                                    "vi".to_string(),
-                                ));
-                            }
-                            if ui.selectable_label(!is_vi(), "🇬🇧 English").clicked()
-                                && is_vi()
-                            {
-                                set_lang("en");
-                                let _ = proxy.send_event(AppUserEvent::SetAppLang(
-                                    "en".to_string(),
-                                ));
+                            for loc in available_locales() {
+                                let selected = loc.code == cur_meta.code;
+                                let label = format!("🌐 {} ({})", loc.name, loc.short);
+                                if ui.selectable_label(selected, label).clicked() && !selected {
+                                    set_lang(loc.code);
+                                    let _ = proxy.send_event(AppUserEvent::SetAppLang(
+                                        loc.code.to_string(),
+                                    ));
+                                }
                             }
                         });
                 },
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr("Display Language", "Ngôn ngữ hiển thị (Language)"))
+                        RichText::new(t("settings.display_language"))
                             .size(12.5)
                             .strong(),
-                        tr(
-                            "Instant bilingual switch across Dashboard, Menu Bar & Tray.",
-                            "Chuyển đổi tức thì giữa Tiếng Việt và Tiếng Anh trên toàn bộ ứng dụng.",
-                        ),
+                        t("settings.instant_bilingual_switch_across_dashboard"),
                     );
                 },
             );
@@ -1647,16 +1625,16 @@ impl DashboardState {
                         .width(combo_w)
                         .truncate()
                         .selected_text(if is_light_theme() {
-                            tr("☀ Light Theme", "☀ Giao diện Sáng")
+                            t("settings.light_theme")
                         } else {
-                            tr("🌙 Dark Theme", "🌙 Giao diện Tối")
+                            t("settings.dark_theme")
                         })
                         .show_ui(ui, |ui| {
                             ui.set_min_width(185.0);
                             if ui
                                 .selectable_label(
                                     !is_light_theme(),
-                                    tr("🌙 Dark Theme", "🌙 Giao diện Tối"),
+                                    t("settings.dark_theme"),
                                 )
                                 .clicked()
                                 && is_light_theme()
@@ -1669,7 +1647,7 @@ impl DashboardState {
                             if ui
                                 .selectable_label(
                                     is_light_theme(),
-                                    tr("☀ Light Theme", "☀ Giao diện Sáng"),
+                                    t("settings.light_theme"),
                                 )
                                 .clicked()
                                 && !is_light_theme()
@@ -1684,13 +1662,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr("Application Theme", "Giao diện Ứng dụng (Theme)"))
+                        RichText::new(t("settings.application_theme"))
                             .size(12.5)
                             .strong(),
-                        tr(
-                            "Switch between High-Contrast Dark and Light themes.",
-                            "Chuyển đổi giữa giao diện Tối và Sáng độ tương phản cao.",
-                        ),
+                        t("settings.switch_between_high_contrast_dark"),
                     );
                 },
             );
@@ -1702,7 +1677,7 @@ impl DashboardState {
             setting_row_split(
                 ui,
                 |ui| {
-                    if secondary_button(ui, tr("🔍 Check Now", "🔍 Kiểm tra")).clicked() {
+                    if secondary_button(ui, t("settings.check_now")).clicked() {
                         check_now_clicked = true;
                     }
                     let mut auto_chk = self.input_cfg.auto_check_updates;
@@ -1713,16 +1688,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "🔔 Notify When New Version Available",
-                            "🔔 Thông báo khi có phiên bản mới",
-                        ))
+                        RichText::new(t("settings.notify_when_new_version_available"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Only checks and notifies you when a new release is out. Never updates automatically without your confirmation.",
-                            "Chỉ kiểm tra và báo cho bạn biết khi có bản mới. Ứng dụng tuyệt đối không tự động cập nhật nếu bạn chưa xác nhận.",
-                        ),
+                        t("settings.only_checks_notifies_you_when"),
                     );
                 },
             );
@@ -1750,16 +1719,13 @@ impl DashboardState {
         setting_row_split(
                 ui,
                 |ui| {
-                    if secondary_button(ui, tr("↺ Reset TCC", "↺ Reset Quyền"))
-                        .on_hover_text(tr(
-                            "Reset stale macOS TCC entries after reinstalling or updating the app",
-                            "Làm mới danh sách quyền TCC khi vừa cài đè phiên bản mới",
-                        ))
+                    if secondary_button(ui, t("common.reset_tcc"))
+                        .on_hover_text(t("settings.reset_stale_macos_tcc_entries"))
                         .clicked()
                     {
                         self.trigger_reset_permissions_async(ui.ctx());
                     }
-                    if secondary_button(ui, tr("🔄 Re-check", "🔄 Kiểm tra lại")).clicked() {
+                    if secondary_button(ui, t("settings.re_check")).clicked() {
                         core_input::notify_permissions_changed();
                         self.permissions = core_window::get_permissions_status();
                     }
@@ -1767,10 +1733,7 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "🛡 macOS System Permissions",
-                            "🛡 Quyền Hệ thống macOS (Permissions)",
-                        ))
+                        RichText::new(t("settings.macos_system_permissions"))
                         .size(14.0)
                         .strong(),
                         "",
@@ -1784,16 +1747,16 @@ impl DashboardState {
                 ui,
                 |ui| {
                     if !self.permissions.accessibility_granted
-                        && primary_button(ui, tr("Grant", "Cấp quyền")).clicked()
+                        && primary_button(ui, t("settings.grant")).clicked()
                     {
                         core_window::request_or_open_permission("accessibility");
                     }
                     badge_pill(
                         ui,
                         if self.permissions.accessibility_granted {
-                            tr("✓ Granted", "✓ Đã cấp")
+                            t("settings.granted")
                         } else {
-                            tr("⚠ Not Granted", "⚠ Chưa cấp")
+                            t("settings.not_granted")
                         },
                         if self.permissions.accessibility_granted {
                             p.success
@@ -1810,13 +1773,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr("Accessibility", "Trợ năng (Accessibility)"))
+                        RichText::new(t("settings.accessibility"))
                             .size(12.5)
                             .strong(),
-                        tr(
-                            "Required for Window Tiling, Alt-Tab, Global Shortcuts & External Mouse.",
-                            "Cần thiết cho Chia cửa sổ, Alt-Tab, Phím tắt toàn cục và Chuột rời.",
-                        ),
+                        t("settings.required_window_tiling_alt_tab"),
                     );
                 },
             );
@@ -1827,16 +1787,16 @@ impl DashboardState {
                 ui,
                 |ui| {
                     if !self.permissions.screen_recording_granted
-                        && primary_button(ui, tr("Grant", "Cấp quyền")).clicked()
+                        && primary_button(ui, t("settings.grant")).clicked()
                     {
                         core_window::request_or_open_permission("screen_recording");
                     }
                     badge_pill(
                         ui,
                         if self.permissions.screen_recording_granted {
-                            tr("✓ Granted", "✓ Đã cấp")
+                            t("settings.granted")
                         } else {
-                            tr("⚠ Not Granted", "⚠ Chưa cấp")
+                            t("settings.not_granted")
                         },
                         if self.permissions.screen_recording_granted {
                             p.success
@@ -1853,13 +1813,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr("Screen Recording", "Ghi màn hình (Screen Recording)"))
+                        RichText::new(t("settings.screen_recording"))
                             .size(12.5)
                             .strong(),
-                        tr(
-                            "Required for Multi-monitor Screenshots & Alt-Tab window thumbnails.",
-                            "Cần thiết cho Chụp ảnh màn hình đa màn hình & ảnh thu nhỏ cửa sổ Alt-Tab.",
-                        ),
+                        t("settings.required_multi_monitor_screenshots_alt"),
                     );
                 },
             );
@@ -1869,13 +1826,13 @@ impl DashboardState {
             setting_row_split(
                 ui,
                 |ui| {
-                    if secondary_button(ui, tr("Open Settings", "Mở Cài đặt")).clicked() {
+                    if secondary_button(ui, t("settings.open_settings")).clicked() {
                         core_window::request_or_open_permission("full_disk");
                     }
                     if self.permissions.full_disk_access_granted {
                         badge_pill(
                             ui,
-                            tr("✓ Granted", "✓ Đã cấp"),
+                            t("settings.granted"),
                             p.success,
                             p.success_soft,
                         );
@@ -1884,16 +1841,10 @@ impl DashboardState {
                 |ui| {
                     label_with_tip(
                         ui,
-                        RichText::new(tr(
-                            "Full Disk Access (Optional)",
-                            "Toàn quyền Ổ đĩa (Tùy chọn)",
-                        ))
+                        RichText::new(t("settings.full_disk_access_optional"))
                         .size(12.5)
                         .strong(),
-                        tr(
-                            "Optional: enables deep system cache cleaning & emptying macOS Trash.",
-                            "Tùy chọn: giúp quét rác sâu trong thư mục hệ thống & làm sạch Thùng rác.",
-                        ),
+                        t("settings.optional_enables_deep_system_cache"),
                     );
                 },
             );
@@ -1901,10 +1852,7 @@ impl DashboardState {
             ui.add_space(6.0);
             sub_card_frame().show(ui, |ui| {
                 ui.label(
-                    RichText::new(tr(
-                        "💡 Tip: If permissions stop working after installing an update, click \"↺ Reset TCC\" above to refresh macOS permission signatures.",
-                        "💡 Mẹo: Nếu vừa cài đè bản mới mà tính năng Chia cửa sổ / Chuột rời chưa nhận quyền, hãy nhấn nút \"↺ Reset Quyền\" ở góc trên.",
-                    ))
+                    RichText::new(t("settings.tip_if_permissions_stop_working"))
                     .size(11.0)
                     .color(p.text_secondary),
                 );
@@ -1936,14 +1884,14 @@ impl DashboardState {
                     );
                     badge_pill(
                         ui,
-                        tr("MIT License · 100% Free", "Giấy phép MIT · Miễn phí 100%"),
+                        t("settings.mit_license_100_pct_free"),
                         p.success,
                         p.success_soft,
                     );
                     if !self.input_cfg.auto_check_updates {
                         badge_pill(
                             ui,
-                            tr("🔕 Update Checks Off", "🔕 Đã tắt thông báo cập nhật"),
+                            t("settings.update_checks_off"),
                             p.text_secondary,
                             p.bg_input,
                         );
@@ -1952,7 +1900,7 @@ impl DashboardState {
                             ui,
                             &format!(
                                 "📌 {} v{}",
-                                tr("Skipped", "Đã bỏ qua"),
+                                t("settings.skipped"),
                                 self.input_cfg.skipped_update_version
                             ),
                             p.text_secondary,
@@ -1961,10 +1909,7 @@ impl DashboardState {
                     }
                 });
                 ui.label(
-                    RichText::new(tr(
-                        "7-in-1 Native Rust + Metal GPU Utility for macOS (Apple Silicon arm64).",
-                        "Bộ công cụ All-in-One 7-trong-1 siêu nhẹ viết bằng Rust + Metal GPU cho macOS (Apple Silicon arm64).",
-                    ))
+                    RichText::new(t("settings.k_7_1_native_rust_plus"))
                     .size(11.5)
                     .color(p.text_secondary),
                 );
@@ -1975,7 +1920,7 @@ impl DashboardState {
         equal_sub_card_columns(ui, "about_meta_subcards", 10.0, 2, |idx, ui| match idx {
             0 => {
                 ui.label(
-                    RichText::new(tr("👤 Author / Developer", "👤 Tác giả / Phát triển"))
+                    RichText::new(t("settings.author_developer"))
                         .size(10.5)
                         .color(p.text_muted),
                 );
@@ -1987,7 +1932,7 @@ impl DashboardState {
             }
             _ => {
                 ui.label(
-                    RichText::new(tr("⚡ Architecture", "⚡ Kiến trúc"))
+                    RichText::new(t("settings.architecture"))
                         .size(10.5)
                         .color(p.text_muted),
                 );
@@ -2010,19 +1955,13 @@ impl DashboardState {
             .inner_margin(Margin::same(12.0))
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new(tr(
-                        "☕ Free Community Edition",
-                        "☕ Phiên bản Miễn phí Cộng đồng (Free Community Edition)",
-                    ))
+                    RichText::new(t("settings.free_community_edition"))
                     .size(13.0)
                     .strong()
                     .color(p.text_primary),
                 );
                 ui.label(
-                    RichText::new(tr(
-                        "Every feature is 100% unlocked with zero ads or telemetry. If Mac Omni Tool helps your daily workflow, consider supporting the author!",
-                        "Mọi tính năng đều được mở khóa 100%, không quảng cáo, không thu thập dữ liệu. Nếu ứng dụng hữu ích cho công việc của bạn, hãy ủng hộ tác giả nhé!",
-                    ))
+                    RichText::new(t("settings.every_feature_100_pct_unlocked"))
                     .size(11.5)
                     .color(p.text_secondary),
                 );
@@ -2030,7 +1969,7 @@ impl DashboardState {
                 ui.horizontal_wrapped(|ui| {
                     if primary_button(
                         ui,
-                        tr("☕ Support on Ko-fi", "☕ Ủng hộ tác giả ly cà phê (Ko-fi)"),
+                        t("settings.support_ko_fi"),
                     )
                     .clicked()
                     {
@@ -2038,7 +1977,7 @@ impl DashboardState {
                             .arg("https://ko-fi.com/I1R72A1475")
                             .spawn();
                     }
-                    if secondary_button(ui, tr("⭐ Star on GitHub", "⭐ Tặng sao GitHub"))
+                    if secondary_button(ui, t("settings.star_github"))
                         .clicked()
                     {
                         let _ = std::process::Command::new("open")
@@ -2047,7 +1986,7 @@ impl DashboardState {
                     }
                     if secondary_button(
                         ui,
-                        tr(" About & Updates", " Giới thiệu & Cập nhật"),
+                        t("settings.about_updates"),
                     )
                     .clicked()
                     {

@@ -42,7 +42,14 @@ static DRAG_ACTIVE_SEQ: AtomicU64 = AtomicU64::new(0);
 static DRAG_START_X: AtomicI64 = AtomicI64::new(0);
 static DRAG_START_Y: AtomicI64 = AtomicI64::new(0);
 static DRAG_STARTED_WHILE_EDGE_SNAP: AtomicBool = AtomicBool::new(false);
+static SELECTION_POPUP_VISIBLE: AtomicBool = AtomicBool::new(false);
+static SEL_DOWN_X: AtomicI64 = AtomicI64::new(0);
+static SEL_DOWN_Y: AtomicI64 = AtomicI64::new(0);
 static CACHED_AX_TRUSTED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_selection_popup_visible(visible: bool) {
+    SELECTION_POPUP_VISIBLE.store(visible, Ordering::Relaxed);
+}
 
 fn debug_edge_snap_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -312,11 +319,19 @@ unsafe extern "C" fn event_tap_callback(
 
     match event_type {
         K_CG_EVENT_LEFT_MOUSE_DOWN => {
+            let loc = CGEventGetLocation(event);
+            SEL_DOWN_X.store(loc.x.round() as i64, Ordering::Relaxed);
+            SEL_DOWN_Y.store(loc.y.round() as i64, Ordering::Relaxed);
+            if SELECTION_POPUP_VISIBLE.load(Ordering::Relaxed) {
+                notify_overlay_immediate(UiOverlayEvent::SelectionPointerOutsideCheck {
+                    x: loc.x,
+                    y: loc.y,
+                });
+            }
             if cfg.window_snapping_enabled
                 && cfg.edge_snap_enabled
                 && !OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
             {
-                let loc = CGEventGetLocation(event);
                 let seq = DRAG_SEQ.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
                 DRAG_START_X.store(loc.x.round() as i64, Ordering::Relaxed);
                 DRAG_START_Y.store(loc.y.round() as i64, Ordering::Relaxed);
@@ -427,11 +442,11 @@ unsafe extern "C" fn event_tap_callback(
             let started = DRAG_STARTED_WHILE_EDGE_SNAP.swap(false, Ordering::Relaxed);
             let seq = DRAG_ACTIVE_SEQ.swap(0, Ordering::SeqCst);
             let overlay = OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed);
+            let loc = CGEventGetLocation(event);
             if started {
                 notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview);
             }
             if started && !overlay {
-                let loc = CGEventGetLocation(event);
                 let sx = DRAG_START_X.load(Ordering::Relaxed) as f64;
                 let sy = DRAG_START_Y.load(Ordering::Relaxed) as f64;
                 let dx = (loc.x - sx).abs();
@@ -453,14 +468,31 @@ unsafe extern "C" fn event_tap_callback(
                     });
                 }
             } else if debug_edge_snap_enabled() {
-                let loc = CGEventGetLocation(event);
                 eprintln!(
                     "[EDGE_SNAP][TAP] LeftMouseUp ignored at ({:.1}, {:.1}) started={} overlay={}",
                     loc.x, loc.y, started, overlay
                 );
             }
+            if cfg.selection_popup_enabled && !overlay {
+                let sel_dx = loc.x - (SEL_DOWN_X.load(Ordering::Relaxed) as f64);
+                let sel_dy = loc.y - (SEL_DOWN_Y.load(Ordering::Relaxed) as f64);
+                let drag_dist = (sel_dx * sel_dx + sel_dy * sel_dy).sqrt();
+                let click_count =
+                    CGEventGetIntegerValueField(event, K_CG_MOUSE_EVENT_CLICK_STATE);
+                if drag_dist >= 8.0 || click_count >= 2 {
+                    notify_overlay_immediate(UiOverlayEvent::SelectionMouseUp {
+                        x: loc.x,
+                        y: loc.y,
+                        click_count,
+                        drag_dist,
+                    });
+                }
+            }
         }
         K_CG_EVENT_RIGHT_MOUSE_DOWN => {
+            if SELECTION_POPUP_VISIBLE.load(Ordering::Relaxed) {
+                notify_overlay_immediate(UiOverlayEvent::HideSelectionPopup);
+            }
             if !cfg.external_mouse_enabled || !cfg.mouse_chord_enabled {
                 RIGHT_IS_HELD.store(false, Ordering::Relaxed);
                 return event;
@@ -492,6 +524,13 @@ unsafe extern "C" fn event_tap_callback(
             }
         }
         K_CG_EVENT_SCROLL_WHEEL => {
+            if SELECTION_POPUP_VISIBLE.load(Ordering::Relaxed) {
+                let loc = CGEventGetLocation(event);
+                notify_overlay_immediate(UiOverlayEvent::SelectionPointerOutsideCheck {
+                    x: loc.x,
+                    y: loc.y,
+                });
+            }
             if cfg.external_mouse_enabled
                 && (cfg.smooth_scroll_enabled
                     || cfg.invert_external_mouse_scroll
@@ -571,6 +610,9 @@ unsafe extern "C" fn event_tap_callback(
             }
         }
         K_CG_EVENT_KEY_DOWN => {
+            if SELECTION_POPUP_VISIBLE.load(Ordering::Relaxed) {
+                notify_overlay_immediate(UiOverlayEvent::HideSelectionPopup);
+            }
             let keycode = CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE);
             let flags = CGEventGetFlags(event);
 
@@ -670,6 +712,14 @@ unsafe extern "C" fn event_tap_callback(
 
                 if cfg.clipboard_enabled && shortcuts_match(&combo, &cfg.clipboard_popup_shortcut) {
                     notify_overlay(UiOverlayEvent::ToggleClipboardLeftDrawer);
+                    return std::ptr::null_mut();
+                }
+
+                if cfg.paste_plain_text_enabled
+                    && !cfg.paste_plain_text_shortcut.is_empty()
+                    && shortcuts_match(&combo, &cfg.paste_plain_text_shortcut)
+                {
+                    notify_overlay_immediate(UiOverlayEvent::TriggerPastePlainText);
                     return std::ptr::null_mut();
                 }
 

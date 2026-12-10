@@ -113,6 +113,21 @@ pub struct InputAutomationConfig {
     /// Tự động dịch ngay sau khi kéo chọn xong vùng màn hình
     #[serde(default)]
     pub live_translate_auto_on_capture: bool,
+    /// Bật/tắt thanh tác vụ nổi khi bôi đen văn bản ở bất kỳ ứng dụng nào
+    #[serde(default = "default_true")]
+    pub selection_popup_enabled: bool,
+    /// Ưu tiên mở Search / Maps / Mở link bằng Google Chrome (fallback trình duyệt mặc định)
+    #[serde(default = "default_true")]
+    pub selection_popup_prefer_chrome: bool,
+    /// Danh sách Bundle ID ứng dụng loại trừ không hiện thanh tác vụ khi bôi đen
+    #[serde(default = "default_selection_popup_excluded_apps")]
+    pub selection_popup_excluded_apps: Vec<String>,
+    /// Bật/tắt phím tắt dán văn bản thuần (bỏ toàn bộ định dạng font/màu/HTML)
+    #[serde(default = "default_true")]
+    pub paste_plain_text_enabled: bool,
+    /// Phím tắt toàn cục dán văn bản thuần (mặc định: Cmd+Shift+Option+V)
+    #[serde(default = "default_paste_plain_text_shortcut")]
+    pub paste_plain_text_shortcut: String,
 
     // -------------------------------------------------------------------------
     // External Mouse Customization, Smooth Scrolling (120Hz) & Per-App Profiles
@@ -298,6 +313,18 @@ fn default_live_translate_target() -> String {
     "vi".to_string()
 }
 
+fn default_selection_popup_excluded_apps() -> Vec<String> {
+    vec![
+        "com.khacthang.mac-omni-tool".to_string(),
+        "com.figma.Desktop".to_string(),
+        "com.adobe.Photoshop".to_string(),
+    ]
+}
+
+fn default_paste_plain_text_shortcut() -> String {
+    "Cmd+Shift+Option+V".to_string()
+}
+
 impl Default for InputAutomationConfig {
     fn default() -> Self {
         Self {
@@ -328,6 +355,11 @@ impl Default for InputAutomationConfig {
             live_translate_enabled: true,
             live_translate_target_lang: default_live_translate_target(),
             live_translate_auto_on_capture: false,
+            selection_popup_enabled: true,
+            selection_popup_prefer_chrome: true,
+            selection_popup_excluded_apps: default_selection_popup_excluded_apps(),
+            paste_plain_text_enabled: true,
+            paste_plain_text_shortcut: default_paste_plain_text_shortcut(),
             external_mouse_enabled: true,
             smooth_scroll_enabled: true,
             scroll_step_px: default_scroll_step_px(),
@@ -428,6 +460,8 @@ impl InputAutomationConfig {
             || self.replace_macos_cmd_tab
             || self.window_snapping_enabled
             || (self.window_snapping_enabled && self.edge_snap_enabled)
+            || self.selection_popup_enabled
+            || self.paste_plain_text_enabled
             || self.clipboard_enabled
             || screenshot_any
             || !self.mission_control_shortcut.trim().is_empty()
@@ -447,10 +481,12 @@ impl InputAutomationConfig {
             || self.finder_cut_paste_enabled
             || self.replace_macos_cmd_tab
             || self.window_snapping_enabled
+            || self.selection_popup_enabled
+            || self.paste_plain_text_enabled
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum UiOverlayEvent {
     ToggleClipboardLeftDrawer,
     ToggleAltTabOverlay,
@@ -467,6 +503,18 @@ pub enum UiOverlayEvent {
         layout: String,
     },
     HideEdgeSnapPreview,
+    SelectionMouseUp {
+        x: f64,
+        y: f64,
+        click_count: i64,
+        drag_dist: f64,
+    },
+    SelectionPointerOutsideCheck {
+        x: f64,
+        y: f64,
+    },
+    HideSelectionPopup,
+    TriggerPastePlainText,
     ToggleMainDashboard,
     HideAllOverlays,
 }
@@ -526,6 +574,10 @@ fn normalize_config(cfg: &mut InputAutomationConfig) {
         canonicalize_shortcut(&cfg.screenshot_fullscreen_edit_shortcut);
     cfg.screenshot_fullscreen_copy_shortcut =
         canonicalize_shortcut(&cfg.screenshot_fullscreen_copy_shortcut);
+    cfg.paste_plain_text_shortcut = canonicalize_shortcut(&cfg.paste_plain_text_shortcut);
+    if cfg.paste_plain_text_shortcut.trim().is_empty() {
+        cfg.paste_plain_text_shortcut = default_paste_plain_text_shortcut();
+    }
     let canon_alt = canonicalize_shortcut(&cfg.alt_tab_shortcut);
     cfg.alt_tab_shortcut = if canon_alt.eq_ignore_ascii_case("Option+Tab") {
         "Cmd+Tab".to_string()

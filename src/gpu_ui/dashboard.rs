@@ -8,8 +8,9 @@ use crate::gpu_ui::{
     NavIconKind,
 };
 use crate::i18n::{
-    is_light_theme, is_vi, set_lang, set_theme, tr, translate_audio_kind, translate_power_source,
-    translate_window_action, translate_window_category,
+    available_locales, current_locale_meta, is_light_theme, is_vi, set_lang, set_theme, t, tf,
+    translate_audio_kind, translate_power_source, translate_window_action,
+    translate_window_category,
 };
 use crate::macos_window::{
     decode_data_url_or_path_to_rgba8, decode_image_bytes_to_rgba8_max_size, APP_ICON_PNG,
@@ -174,6 +175,7 @@ pub struct DashboardState {
     pub last_spaces_refresh: Instant,
     pub recording_shortcut: Option<ShortcutRecordTarget>,
     pub selected_running_app_idx: usize,
+    pub selection_exclude_input: String,
 
     // Tab 6: System Cleaner
     pub cleaner_tab: CleanerSubTab,
@@ -274,6 +276,7 @@ impl DashboardState {
             last_spaces_refresh: now_past,
             recording_shortcut: None,
             selected_running_app_idx: 0,
+            selection_exclude_input: String::new(),
             cleaner_tab: CleanerSubTab::Junk,
             cleaner_status: core_cleaner::CleanerScanStatus::default(),
             selected_junk_paths: HashSet::new(),
@@ -361,10 +364,7 @@ impl DashboardState {
             return;
         }
         *self.perm_reset_busy.lock().unwrap() = true;
-        self.show_toast(tr(
-            "Resetting Accessibility & Screen Recording permissions...",
-            "Đang reset quyền Accessibility & Ghi màn hình...",
-        ));
+        self.show_toast(t("dashboard.resetting_accessibility_screen_recording"));
         let status_slot = self.perm_reset_status.clone();
         let busy_flag = self.perm_reset_busy.clone();
         let ctx = ctx.clone();
@@ -383,17 +383,7 @@ impl DashboardState {
         self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
         self.dismissed_update_banner = true;
         self.confirm_install_update = false;
-        let msg = if is_vi() {
-            format!(
-                "📌 Đã bỏ qua thông báo bản v{} và giữ nguyên phiên bản hiện tại.",
-                version
-            )
-        } else {
-            format!(
-                "📌 Skipped notification for v{} and kept current version.",
-                version
-            )
-        };
+        let msg = tf("update.toast_skipped", &[("version", version)]);
         self.show_toast(msg);
     }
 
@@ -622,37 +612,37 @@ impl DashboardState {
                     (
                         DashboardTab::Displays,
                         NavIconKind::Displays,
-                        tr("Displays & Audio", "Màn hình & Âm thanh"),
+                        t("dashboard.displays_audio"),
                     ),
                     (
                         DashboardTab::Hardware,
                         NavIconKind::Hardware,
-                        tr("Hardware & Processes", "Phần cứng & Tiến trình"),
+                        t("dashboard.hardware_processes"),
                     ),
                     (
                         DashboardTab::Clipboard,
                         NavIconKind::Clipboard,
-                        tr("Clipboard (1,000)", "Clipboard (1,000)"),
+                        t("dashboard.clipboard_1_000"),
                     ),
                     (
                         DashboardTab::Tiling,
                         NavIconKind::Tiling,
-                        tr("Window Tiling", "Chia Cửa sổ"),
+                        t("dashboard.window_tiling"),
                     ),
                     (
                         DashboardTab::Mouse,
                         NavIconKind::Mouse,
-                        tr("External Mouse", "Chuột rời"),
+                        t("dashboard.external_mouse"),
                     ),
                     (
                         DashboardTab::Cleaner,
                         NavIconKind::Cleaner,
-                        tr("System Cleaner", "Dọn Rác & Gỡ App"),
+                        t("dashboard.system_cleaner"),
                     ),
                     (
                         DashboardTab::Settings,
                         NavIconKind::Settings,
-                        tr("Settings & Permissions", "Cài đặt & Quyền"),
+                        t("dashboard.settings_permissions"),
                     ),
                 ];
 
@@ -678,34 +668,25 @@ impl DashboardState {
                     let theme_btn_w = 34.0;
                     let combo_w = (ui.available_width() - theme_btn_w - 6.0).max(108.0);
 
+                    let cur_meta = current_locale_meta();
                     ComboBox::from_id_salt("sidebar_lang_select")
                         .width(combo_w)
                         .selected_text(
-                            RichText::new(if is_vi() {
-                                "🌐 Tiếng Việt"
-                            } else {
-                                "🌐 English"
-                            })
-                            .size(11.5)
-                            .strong()
-                            .color(p.text_primary),
+                            RichText::new(format!("🌐 {}", cur_meta.name))
+                                .size(11.5)
+                                .strong()
+                                .color(p.text_primary),
                         )
                         .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(is_vi(), "🌐 Tiếng Việt (VI)")
-                                .clicked()
-                                && !is_vi()
-                            {
-                                set_lang("vi");
-                                let _ = proxy.send_event(AppUserEvent::SetAppLang("vi".to_string()));
-                            }
-                            if ui
-                                .selectable_label(!is_vi(), "🌐 English (EN)")
-                                .clicked()
-                                && is_vi()
-                            {
-                                set_lang("en");
-                                let _ = proxy.send_event(AppUserEvent::SetAppLang("en".to_string()));
+                            for loc in available_locales() {
+                                let selected = loc.code == cur_meta.code;
+                                let label = format!("🌐 {} ({})", loc.name, loc.short);
+                                if ui.selectable_label(selected, label).clicked() && !selected {
+                                    set_lang(loc.code);
+                                    let _ = proxy.send_event(AppUserEvent::SetAppLang(
+                                        loc.code.to_string(),
+                                    ));
+                                }
                             }
                         });
 
@@ -720,10 +701,7 @@ impl DashboardState {
                     .rounding(Rounding::same(6.0));
                     if ui
                         .add_sized([theme_btn_w, 28.0], theme_btn)
-                        .on_hover_text(tr(
-                            "Switch Dark / Light App Theme",
-                            "Đổi giao diện Sáng / Tối",
-                        ))
+                        .on_hover_text(t("dashboard.switch_dark_light_app_theme"))
                         .clicked()
                     {
                         let next = if is_light_theme() { "dark" } else { "light" };
@@ -773,7 +751,7 @@ impl DashboardState {
                         }
                     } else {
                         let btn = egui::Button::new(
-                            RichText::new(tr("ℹ About", "ℹ Giới thiệu"))
+                            RichText::new(t("dashboard.about"))
                                 .size(11.5)
                                 .strong()
                                 .color(p.text_primary),
@@ -788,7 +766,7 @@ impl DashboardState {
 
                     let right_w = ui.available_width().max(76.0);
                     let hide_btn = egui::Button::new(
-                        RichText::new(tr("Hide App", "Ẩn App"))
+                        RichText::new(t("dashboard.hide_app"))
                             .size(11.5)
                             .strong()
                             .color(p.text_primary),
@@ -824,10 +802,7 @@ impl DashboardState {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(tr(
-                                        "⚠ Accessibility Permission is required for Window Tiling, Alt-Tab & External Mouse features.",
-                                        "⚠ Cần cấp quyền Accessibility (Trợ năng) để sử dụng Chia cửa sổ, Alt-Tab và Chuột rời.",
-                                    ))
+                                    RichText::new(t("dashboard.accessibility_permission_required_window"))
                                     .size(12.0)
                                     .strong()
                                     .color(p.warning),
@@ -837,7 +812,7 @@ impl DashboardState {
                                     |ui| {
                                         if primary_button(
                                             ui,
-                                            tr("Grant Accessibility", "Cấp quyền Accessibility"),
+                                            t("dashboard.grant_accessibility"),
                                         )
                                         .clicked()
                                         {
@@ -874,17 +849,7 @@ impl DashboardState {
                 if let Some((latest_ver, current_ver)) = pending_banner_info {
                     if !self.notified_update_toast {
                         self.notified_update_toast = true;
-                        let msg = if is_vi() {
-                            format!(
-                                "🔔 Đã có phiên bản mới v{}! Bạn có thể xem chi tiết và chủ động cập nhật khi sẵn sàng.",
-                                latest_ver
-                            )
-                        } else {
-                            format!(
-                                "🔔 New version v{} is available! Review and update whenever you're ready.",
-                                latest_ver
-                            )
-                        };
+                        let msg = tf("update.toast_available", &[("version", &latest_ver)]);
                         self.show_toast(msg);
                     }
                     if !self.dismissed_update_banner {
@@ -900,21 +865,18 @@ impl DashboardState {
                                 setting_row_split(
                                     ui,
                                     |ui| {
-                                        if secondary_button(ui, tr("⏰ Later", "⏰ Để sau")).clicked()
+                                        if secondary_button(ui, t("dashboard.later")).clicked()
                                         {
                                             click_later = true;
                                         }
-                                        let skip_lbl = if is_vi() {
-                                            format!("📌 Bỏ qua bản v{}", latest_ver)
-                                        } else {
-                                            format!("📌 Skip v{}", latest_ver)
-                                        };
+                                        let skip_lbl =
+                                            tf("update.skip_version", &[("version", &latest_ver)]);
                                         if secondary_button(ui, &skip_lbl).clicked() {
                                             click_skip = true;
                                         }
                                         if primary_button(
                                             ui,
-                                            tr("📋 View Details & Update", "📋 Xem chi tiết & Cập nhật"),
+                                            t("dashboard.view_details_update"),
                                         )
                                         .clicked()
                                         {
@@ -924,17 +886,13 @@ impl DashboardState {
                                     |ui| {
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 2.0;
-                                            let title = if is_vi() {
-                                                format!(
-                                                    "🔔 Đã có phiên bản mới v{} (Bạn đang dùng v{})",
-                                                    latest_ver, current_ver
-                                                )
-                                            } else {
-                                                format!(
-                                                    "🔔 New version v{} available (Current: v{})",
-                                                    latest_ver, current_ver
-                                                )
-                                            };
+                                            let title = tf(
+                                                "update.banner_title",
+                                                &[
+                                                    ("latest", &latest_ver),
+                                                    ("current", &current_ver),
+                                                ],
+                                            );
                                             ui.label(
                                                 RichText::new(title)
                                                     .size(13.0)
@@ -942,10 +900,7 @@ impl DashboardState {
                                                     .color(p.accent_text),
                                             );
                                             ui.label(
-                                                RichText::new(tr(
-                                                    "The app never updates automatically. Review release notes and choose to update or skip.",
-                                                    "Ứng dụng không tự động cập nhật. Bạn có thể xem chi tiết và chủ động chọn cập nhật hoặc bỏ qua.",
-                                                ))
+                                                RichText::new(t("dashboard.app_never_updates_automatically_review"))
                                                 .size(11.5)
                                                 .color(p.text_secondary),
                                             );
@@ -1013,31 +968,25 @@ impl DashboardState {
         // 1. Page Header
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(tr("Displays & Audio", "Màn hình & Âm thanh"))
+                RichText::new(t("dashboard.displays_audio"))
                     .size(16.5)
                     .strong()
                     .color(p.text_primary),
             );
             tip_badge(
                 ui,
-                tr(
-                    "Manage multi-monitor brightness, Night Shift warmth, and switch Speakers / Headphones / Microphones.",
-                    "Quản lý độ sáng màn hình, độ ấm màu bảo vệ mắt (Night Shift) và chuyển đổi nhanh Loa / Tai nghe / Micro.",
-                ),
+                t("dashboard.manage_multi_monitor_brightness_night"),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if secondary_button(ui, tr("Refresh", "Làm mới")).clicked() {
+                if secondary_button(ui, t("dashboard.refresh")).clicked() {
                     core_display::invalidate_ddc_cache();
                     self.display_state = core_display::get_display_system_state();
                     self.audio_state = core_display::get_audio_system_state();
                 }
-                if secondary_button(ui, tr("Reset Color Filters", "Đặt lại màu")).clicked() {
+                if secondary_button(ui, t("dashboard.reset_color_filters")).clicked() {
                     core_display::reset_all_display_filters();
                     self.display_state = core_display::get_display_system_state();
-                    self.show_toast(tr(
-                        "Reset all display color filters to 100%.",
-                        "Đã đặt lại toàn bộ bộ lọc màu màn hình.",
-                    ));
+                    self.show_toast(t("dashboard.reset_all_display_color_filters"));
                 }
             });
         });
@@ -1050,7 +999,7 @@ impl DashboardState {
                 ui.horizontal(|ui| {
                     let disp_lbl = format!(
                         "☀ {} ({})",
-                        tr("Displays", "Màn hình"),
+                        t("dashboard.displays"),
                         self.display_state.displays.len()
                     );
                     if pill_tab_button(
@@ -1065,7 +1014,7 @@ impl DashboardState {
                     if pill_tab_button(
                         ui,
                         self.display_subtab == DisplaySubTab::Audio,
-                        tr("🔊 Audio Devices", "🔊 Âm thanh"),
+                        t("dashboard.audio_devices"),
                     )
                     .clicked()
                     {
@@ -1078,7 +1027,7 @@ impl DashboardState {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if self.display_subtab == DisplaySubTab::Displays {
-                    if secondary_button(ui, tr("⚡ Full + Copy", "⚡ Chụp + Copy"))
+                    if secondary_button(ui, t("common.full_plus_copy"))
                         .on_hover_text(&self.input_cfg.screenshot_fullscreen_copy_shortcut)
                         .clicked()
                     {
@@ -1087,7 +1036,7 @@ impl DashboardState {
                             instant_copy: true,
                         });
                     }
-                    if secondary_button(ui, tr("🖼 Full + Edit", "🖼 Chụp màn + Sửa"))
+                    if secondary_button(ui, t("common.full_plus_edit"))
                         .on_hover_text(&self.input_cfg.screenshot_fullscreen_edit_shortcut)
                         .clicked()
                     {
@@ -1096,7 +1045,7 @@ impl DashboardState {
                             instant_copy: false,
                         });
                     }
-                    if primary_button(ui, tr("✂ Capture Region", "✂ Chụp vùng"))
+                    if primary_button(ui, t("common.capture_region"))
                         .on_hover_text(&self.input_cfg.screenshot_shortcut)
                         .clicked()
                     {
@@ -1104,7 +1053,7 @@ impl DashboardState {
                     }
                 } else {
                     let out_name = if self.audio_state.current_output_name.is_empty() {
-                        tr("System Default", "Mặc định")
+                        t("dashboard.system_default")
                     } else {
                         &self.audio_state.current_output_name
                     };
@@ -1128,23 +1077,20 @@ impl DashboardState {
                 card_frame().show(&mut cols[0], |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(tr("macOS Appearance", "Giao diện macOS"))
+                            RichText::new(t("dashboard.macos_appearance"))
                                 .size(12.0)
                                 .strong(),
                         );
                         tip_badge(
                             ui,
-                            tr(
-                                "Switch system-wide macOS appearance between Light and Dark mode.",
-                                "Chuyển đổi chế độ Sáng / Tối của toàn hệ điều hành macOS.",
-                            ),
+                            t("dashboard.switch_system_wide_macos_appearance"),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let is_dark = self.display_state.dark_mode;
                             if (if is_dark {
-                                primary_button(ui, tr("🌙 Dark", "🌙 Tối"))
+                                primary_button(ui, t("dashboard.dark"))
                             } else {
-                                secondary_button(ui, tr("🌙 Dark", "🌙 Tối"))
+                                secondary_button(ui, t("dashboard.dark"))
                             })
                             .clicked()
                                 && !is_dark
@@ -1152,9 +1098,9 @@ impl DashboardState {
                                 self.display_state.dark_mode = core_display::set_dark_mode(true);
                             }
                             if (if !is_dark {
-                                primary_button(ui, tr("☀ Light", "☀ Sáng"))
+                                primary_button(ui, t("dashboard.light"))
                             } else {
-                                secondary_button(ui, tr("☀ Light", "☀ Sáng"))
+                                secondary_button(ui, t("dashboard.light"))
                             })
                             .clicked()
                                 && is_dark
@@ -1169,23 +1115,20 @@ impl DashboardState {
                 card_frame().show(&mut cols[1], |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(tr("App Theme", "Giao diện App"))
+                            RichText::new(t("dashboard.app_theme"))
                                 .size(12.0)
                                 .strong(),
                         );
                         tip_badge(
                             ui,
-                            tr(
-                                "Customize Mac Omni Tool's own window theme independently.",
-                                "Tùy chỉnh màu nền riêng của ứng dụng Mac Omni Tool.",
-                            ),
+                            t("dashboard.customize_mac_omni_tool_s"),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let light = is_light_theme();
                             if (if !light {
-                                primary_button(ui, tr("🌙 Dark", "🌙 Tối"))
+                                primary_button(ui, t("dashboard.dark"))
                             } else {
-                                secondary_button(ui, tr("🌙 Dark", "🌙 Tối"))
+                                secondary_button(ui, t("dashboard.dark"))
                             })
                             .clicked()
                                 && light
@@ -1195,9 +1138,9 @@ impl DashboardState {
                                     proxy.send_event(AppUserEvent::SetAppTheme("dark".to_string()));
                             }
                             if (if light {
-                                primary_button(ui, tr("☀ Light", "☀ Sáng"))
+                                primary_button(ui, t("dashboard.light"))
                             } else {
-                                secondary_button(ui, tr("☀ Light", "☀ Sáng"))
+                                secondary_button(ui, t("dashboard.light"))
                             })
                             .clicked()
                                 && !light
@@ -1214,36 +1157,31 @@ impl DashboardState {
                 card_frame().show(&mut cols[2], |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(tr("Language", "Ngôn ngữ"))
+                            RichText::new(t("dashboard.language"))
                                 .size(12.0)
                                 .strong(),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let vi = is_vi();
-                            if (if !vi {
-                                primary_button(ui, "EN")
-                            } else {
-                                secondary_button(ui, "EN")
-                            })
-                            .clicked()
-                                && vi
-                            {
-                                set_lang("en");
-                                let _ =
-                                    proxy.send_event(AppUserEvent::SetAppLang("en".to_string()));
-                            }
-                            if (if vi {
-                                primary_button(ui, "VN")
-                            } else {
-                                secondary_button(ui, "VN")
-                            })
-                            .clicked()
-                                && !vi
-                            {
-                                set_lang("vi");
-                                let _ =
-                                    proxy.send_event(AppUserEvent::SetAppLang("vi".to_string()));
-                            }
+                            let cur_meta = current_locale_meta();
+                            ComboBox::from_id_salt("display_tab_lang_select")
+                                .width(118.0)
+                                .truncate()
+                                .selected_text(format!("🌐 {}", cur_meta.name))
+                                .show_ui(ui, |ui| {
+                                    ui.set_min_width(155.0);
+                                    for loc in available_locales() {
+                                        let selected = loc.code == cur_meta.code;
+                                        let lbl = format!("🌐 {} ({})", loc.name, loc.short);
+                                        if ui.selectable_label(selected, lbl).clicked()
+                                            && !selected
+                                        {
+                                            set_lang(loc.code);
+                                            let _ = proxy.send_event(AppUserEvent::SetAppLang(
+                                                loc.code.to_string(),
+                                            ));
+                                        }
+                                    }
+                                });
                         });
                     });
                 });
@@ -1271,7 +1209,7 @@ impl DashboardState {
                         if disp.is_main {
                             badge_pill(
                                 ui,
-                                tr("Main", "Chính"),
+                                t("dashboard.main"),
                                 p.accent_text,
                                 p.accent_soft,
                             );
@@ -1299,7 +1237,7 @@ impl DashboardState {
                         // Col 1: Brightness
                         cols[0].horizontal(|ui| {
                             ui.label(
-                                RichText::new(tr("☀ Brightness", "☀ Độ sáng"))
+                                RichText::new(t("dashboard.brightness"))
                                     .size(11.5)
                                     .color(p.text_secondary),
                             );
@@ -1333,7 +1271,7 @@ impl DashboardState {
                         // Col 2: Software Extra Dimming
                         cols[1].horizontal(|ui| {
                             ui.label(
-                                RichText::new(tr("🔅 Extra Dimming", "🔅 Làm tối thêm"))
+                                RichText::new(t("dashboard.extra_dimming"))
                                     .size(12.0)
                                     .color(p.text_secondary),
                             );
@@ -1371,7 +1309,7 @@ impl DashboardState {
                         // Col 3: Night Shift Warmth
                         cols[2].horizontal(|ui| {
                             ui.label(
-                                RichText::new(tr("🌅 Warmth (Night Shift)", "🌅 Độ ấm màu (Night Shift)"))
+                                RichText::new(t("dashboard.warmth_night_shift"))
                                     .size(12.0)
                                     .color(p.text_secondary),
                             );
@@ -1416,7 +1354,7 @@ impl DashboardState {
                                     core_display::set_display_brightness(disp.id, disp.brightness);
                             }
                         }
-                        if secondary_button(ui, tr("↺ Default", "↺ Mặc định")).clicked() {
+                        if secondary_button(ui, t("dashboard.default")).clicked() {
                             disp.software_dimming = 1.0;
                             disp.warmth = 0.0;
                             let _ = core_display::set_display_color_filter(disp.id, 1.0, 0.0);
@@ -1430,20 +1368,17 @@ impl DashboardState {
             card_frame().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(tr("🔊 Master Output Volume", "🔊 Âm lượng Đầu ra (Master Volume)"))
+                        RichText::new(t("dashboard.master_output_volume"))
                             .size(14.0)
                             .strong(),
                     );
                     tip_badge(
                         ui,
-                        tr(
-                            "Control master output volume and mute state directly.",
-                            "Điều chỉnh âm lượng tổng của thiết bị phát âm thanh đang chọn.",
-                        ),
+                        t("dashboard.control_master_output_volume_mute"),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let vol_lbl = if self.audio_state.muted {
-                            tr("🔇 Muted", "🔇 Đã tắt tiếng").to_string()
+                            t("dashboard.muted").to_string()
                         } else {
                             format!("{:.0}%", (self.audio_state.volume * 100.0).round())
                         };
@@ -1467,9 +1402,9 @@ impl DashboardState {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     let mute_btn_lbl = if self.audio_state.muted {
-                        tr("🔊 Unmute", "🔊 Bật tiếng")
+                        t("dashboard.unmute")
                     } else {
-                        tr("🔇 Mute", "🔇 Tắt tiếng")
+                        t("dashboard.mute")
                     };
                     if (if self.audio_state.muted {
                         danger_button(ui, mute_btn_lbl)
@@ -1498,19 +1433,13 @@ impl DashboardState {
             card_frame().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(tr(
-                            "🎧 Output & Input Audio Devices",
-                            "🎧 Thiết bị Đầu ra & Đầu vào (Speakers / AirPods / Mic)",
-                        ))
+                        RichText::new(t("dashboard.output_input_audio_devices"))
                         .size(14.0)
                         .strong(),
                     );
                     tip_badge(
                         ui,
-                        tr(
-                            "Click any speaker or headphone card below to switch macOS audio output immediately.",
-                            "Nhấp vào tên Loa, Tai nghe Bluetooth, AirPods hoặc Màn hình rời để chuyển âm thanh ngay lập tức.",
-                        ),
+                        t("dashboard.click_any_speaker_headphone_card"),
                     );
                 });
                 ui.add_space(6.0);
@@ -1586,7 +1515,7 @@ impl DashboardState {
                     thin_divider(ui);
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(tr("🎙 Input Microphone:", "🎙 Micro Đầu vào:"))
+                            RichText::new(t("dashboard.input_microphone"))
                                 .size(12.5)
                                 .strong(),
                         );
@@ -1598,7 +1527,7 @@ impl DashboardState {
                             .map(|d| {
                                 format!("{} ({})", d.name, translate_audio_kind(&d.kind_label))
                             })
-                            .unwrap_or_else(|| tr("Default Microphone", "Micro mặc định").to_string());
+                            .unwrap_or_else(|| t("dashboard.default_microphone").to_string());
                         let in_devs = self.audio_state.input_devices.clone();
                         let mic_combo_w = (ui.available_width() * 0.45).clamp(150.0, 260.0);
                         ComboBox::from_id_salt("audio_input_mic_combo")
@@ -1656,20 +1585,17 @@ impl DashboardState {
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.label(
-                    RichText::new(tr("Hardware & Processes", "Phần cứng & Tiến trình"))
+                    RichText::new(t("dashboard.hardware_processes"))
                         .size(16.5)
                         .strong()
                         .color(p.text_primary),
                 );
                 tip_badge(
                     ui,
-                    tr(
-                        "Monitor real-time CPU, GPU, RAM, SSD, Network I/O, Apple Silicon thermal sensors, and manage running processes.",
-                        "Theo dõi trực tiếp CPU, GPU, RAM, Nhiệt độ cảm biến Apple Silicon, Pin, Ổ cứng, Mạng và đóng các tiến trình treo.",
-                    ),
+                    t("dashboard.monitor_real_time_cpu_gpu"),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if secondary_button(ui, tr("Refresh", "Làm mới")).clicked() {
+                    if secondary_button(ui, t("dashboard.refresh")).clicked() {
                         self.hw_data = Some(core_monitor::get_hardware_dashboard(
                             &self.hw_sort_by,
                             self.hw_limit,
@@ -1678,9 +1604,9 @@ impl DashboardState {
                     }
 
                     let auto_lbl = if self.hw_auto_refresh {
-                        tr("● Auto", "● Tự động")
+                        t("dashboard.auto")
                     } else {
-                        tr("⏸ Paused", "⏸ Tạm dừng")
+                        t("dashboard.paused_2")
                     };
                     if (if self.hw_auto_refresh {
                         primary_button(ui, auto_lbl)
@@ -1733,7 +1659,7 @@ impl DashboardState {
                     if pill_tab_button(
                         ui,
                         self.hw_subtab == HardwareSubTab::Overview,
-                        tr("📊 Hardware Overview", "📊 Tổng quan Phần cứng"),
+                        t("dashboard.hardware_overview"),
                     )
                     .clicked()
                     {
@@ -1741,7 +1667,7 @@ impl DashboardState {
                     }
                     let proc_lbl = format!(
                         "⚙ {} ({})",
-                        tr("Processes", "Tiến trình"),
+                        t("dashboard.processes"),
                         hw.top_processes.len()
                     );
                     if pill_tab_button(
@@ -1833,8 +1759,8 @@ impl DashboardState {
                             for (k, lbl) in [
                                 ("ram", "RAM"),
                                 ("cpu", "CPU"),
-                                ("disk", tr("Disk", "Ổ đĩa")),
-                                ("name", tr("Name", "Tên")),
+                                ("disk", t("dashboard.disk")),
+                                ("name", t("dashboard.name")),
                             ] {
                                 if pill_tab_button(ui, self.hw_sort_by == k, lbl).clicked()
                                     && self.hw_sort_by != k
@@ -1888,7 +1814,7 @@ impl DashboardState {
                                     "{} • {} {}",
                                     shorten_middle(&hw.cpu_brand, 16),
                                     hw.cpu_cores,
-                                    tr("cores", "nhân")
+                                    t("dashboard.cores")
                                 ))
                                 .size(11.5)
                                 .color(p.text_muted),
@@ -1927,7 +1853,7 @@ impl DashboardState {
                                 ui.label(
                                     RichText::new(format!(
                                         "{}: {:.0}%",
-                                        tr("Peak", "Đỉnh"),
+                                        t("dashboard.peak"),
                                         peak
                                     ))
                                     .size(11.0)
@@ -1939,7 +1865,7 @@ impl DashboardState {
                                 ui.label(
                                     RichText::new(format!(
                                         "{} ({})",
-                                        tr("Per-core load", "Tải từng nhân"),
+                                        t("dashboard.per_core_load"),
                                         cores.len()
                                     ))
                                     .size(11.0)
@@ -2024,10 +1950,7 @@ impl DashboardState {
                             label_with_tip(
                                 ui,
                                 RichText::new("🎮 GPU").size(13.5).strong(),
-                                tr(
-                                    "Apple Silicon GPU utilization and Unified VRAM usage.",
-                                    "Tải GPU Apple Silicon và dung lượng VRAM dùng chung (Unified Memory).",
-                                ),
+                                t("dashboard.apple_silicon_gpu_utilization_unified"),
                             );
                         },
                     );
@@ -2038,7 +1961,7 @@ impl DashboardState {
                                 RichText::new(format!(
                                     "{} {} • Metal",
                                     hw.gpu.cores.max(1),
-                                    tr("cores", "nhân")
+                                    t("dashboard.cores")
                                 ))
                                 .size(11.5)
                                 .color(p.text_muted),
@@ -2104,7 +2027,7 @@ impl DashboardState {
                                 ui.label(
                                     RichText::new(format!(
                                         "{}: {}",
-                                        tr("Max", "Tối đa"),
+                                        t("dashboard.max"),
                                         format_bytes(vram_max)
                                     ))
                                     .size(10.5)
@@ -2115,7 +2038,7 @@ impl DashboardState {
                                 ui.label(
                                     RichText::new(format!(
                                         "{}: {}",
-                                        tr("Alloc", "Đã cấp"),
+                                        t("dashboard.alloc"),
                                         format_bytes(hw.gpu.alloc_memory_bytes)
                                     ))
                                     .size(10.5)
@@ -2134,9 +2057,9 @@ impl DashboardState {
                             badge_pill(
                                 ui,
                                 if high_mem {
-                                    tr("⚠ High Pressure", "⚠ Áp lực cao")
+                                    t("dashboard.high_pressure")
                                 } else {
-                                    tr("✓ Healthy", "✓ Ổn định")
+                                    t("dashboard.healthy")
                                 },
                                 if high_mem { p.warning } else { p.success },
                                 if high_mem {
@@ -2188,7 +2111,7 @@ impl DashboardState {
                         ui.columns(3, |rcols| {
                             rcols[0].vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new(tr("Used", "Đang dùng"))
+                                    RichText::new(t("dashboard.used"))
                                         .size(10.5)
                                         .color(p.text_muted),
                                 );
@@ -2201,7 +2124,7 @@ impl DashboardState {
                             });
                             rcols[1].vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new(tr("Available", "Khả dụng"))
+                                    RichText::new(t("dashboard.available"))
                                         .size(10.5)
                                         .color(p.text_muted),
                                 );
@@ -2250,9 +2173,9 @@ impl DashboardState {
                         ui,
                         |ui| {
                             let toggle_lbl = if self.hw_show_all_sensors {
-                                tr("Sensors ▲", "Ẩn cảm biến ▲")
+                                t("dashboard.sensors")
                             } else {
-                                tr("Sensors ▼", "Cảm biến ▼")
+                                t("dashboard.sensors_2")
                             };
                             if secondary_button(ui, toggle_lbl).clicked() {
                                 toggle_sensors = true;
@@ -2260,7 +2183,7 @@ impl DashboardState {
                         },
                         |ui| {
                             ui.label(
-                                RichText::new(tr("🌡 Thermal & Power", "🌡 Nhiệt độ & Nguồn"))
+                                RichText::new(t("dashboard.thermal_power"))
                                     .size(13.5)
                                     .strong(),
                             );
@@ -2315,7 +2238,7 @@ impl DashboardState {
                             _ => {
                                 if hw.battery.has_battery {
                                     ui.label(
-                                        RichText::new(tr("Battery", "Pin"))
+                                        RichText::new(t("dashboard.battery"))
                                             .size(10.5)
                                             .color(p.text_muted),
                                     );
@@ -2335,7 +2258,7 @@ impl DashboardState {
                                     ));
                                 } else {
                                     ui.label(
-                                        RichText::new(tr("Max Temp", "Đỉnh nhiệt"))
+                                        RichText::new(t("dashboard.max_temp"))
                                             .size(10.5)
                                             .color(p.text_muted),
                                     );
@@ -2367,7 +2290,7 @@ impl DashboardState {
                         },
                         |ui| {
                             ui.label(
-                                RichText::new(tr("💿 SSD Storage", "💿 Ổ cứng SSD"))
+                                RichText::new(t("dashboard.ssd_storage"))
                                     .size(13.5)
                                     .strong(),
                             );
@@ -2388,7 +2311,7 @@ impl DashboardState {
                         ui.columns(3, |dcols| {
                             dcols[0].vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new(tr("Used", "Đã dùng"))
+                                    RichText::new(t("dashboard.used_2"))
                                         .size(10.5)
                                         .color(p.text_muted),
                                 );
@@ -2401,7 +2324,7 @@ impl DashboardState {
                             });
                             dcols[1].vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new(tr("Free", "Còn trống"))
+                                    RichText::new(t("dashboard.free"))
                                         .size(10.5)
                                         .color(p.text_muted),
                                 );
@@ -2414,7 +2337,7 @@ impl DashboardState {
                             });
                             dcols[2].vertical_centered(|ui| {
                                 ui.label(
-                                    RichText::new(tr("Total", "Tổng"))
+                                    RichText::new(t("common.total"))
                                         .size(10.5)
                                         .color(p.text_muted),
                                 );
@@ -2442,7 +2365,7 @@ impl DashboardState {
                         },
                         |ui| {
                             ui.label(
-                                RichText::new(tr("🌐 Network I/O", "🌐 Mạng (Network I/O)"))
+                                RichText::new(t("dashboard.network_i_o"))
                                     .size(13.5)
                                     .strong(),
                             );
@@ -2453,7 +2376,7 @@ impl DashboardState {
                         ui.vertical_centered(|ui| match n_idx {
                             0 => {
                                 ui.label(
-                                    RichText::new(tr("⬇ Download", "⬇ Tải xuống"))
+                                    RichText::new(t("dashboard.download"))
                                         .size(10.5)
                                         .color(p.text_muted),
                                 );
@@ -2469,7 +2392,7 @@ impl DashboardState {
                                 ui.label(
                                     RichText::new(format!(
                                         "{}: {}",
-                                        tr("Total", "Tổng"),
+                                        t("common.total"),
                                         format_bytes(hw.net_total_rx_bytes)
                                     ))
                                     .size(10.5)
@@ -2478,7 +2401,7 @@ impl DashboardState {
                             }
                             _ => {
                                 ui.label(
-                                    RichText::new(tr("⬆ Upload", "⬆ Tải lên"))
+                                    RichText::new(t("dashboard.upload"))
                                         .size(10.5)
                                         .color(p.text_muted),
                                 );
@@ -2494,7 +2417,7 @@ impl DashboardState {
                                 ui.label(
                                     RichText::new(format!(
                                         "{}: {}",
-                                        tr("Total", "Tổng"),
+                                        t("common.total"),
                                         format_bytes(hw.net_total_tx_bytes)
                                     ))
                                     .size(10.5)
@@ -2527,7 +2450,7 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "☀ {} ({})",
-                                tr("Hardware Temperature Sensors", "Chi tiết Cảm biến Nhiệt độ"),
+                                t("dashboard.hardware_temperature_sensors"),
                                 hw.temperatures.sensors.len()
                             ))
                             .size(13.0)
@@ -2535,7 +2458,7 @@ impl DashboardState {
                             .color(p.text_primary),
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if secondary_button(ui, tr("Hide sensors ▲", "Ẩn cảm biến ▲")).clicked()
+                            if secondary_button(ui, t("dashboard.hide_sensors")).clicked()
                             {
                                 self.hw_show_all_sensors = false;
                             }
@@ -2586,17 +2509,14 @@ impl DashboardState {
             card_frame().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(tr(
-                            "⚙ Top 5 Resource-Intensive Processes",
-                            "⚙ Top 5 Tiến trình Tiêu thụ Tài nguyên",
-                        ))
+                        RichText::new(t("dashboard.top_5_resource_intensive_processes"))
                         .size(13.5)
                         .strong(),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if secondary_button(
                             ui,
-                            tr("View All Processes →", "Xem tất cả tiến trình →"),
+                            t("dashboard.view_all_processes"),
                         )
                         .clicked()
                         {
@@ -2611,7 +2531,7 @@ impl DashboardState {
                     setting_row_split(
                         ui,
                         |ui| {
-                            if danger_button(ui, tr("Force Quit", "Buộc thoát")).clicked() {
+                            if danger_button(ui, t("dashboard.force_quit")).clicked() {
                                 kill_target = Some((proc.pid, proc.name.clone()));
                             }
                             badge_pill(
@@ -2658,10 +2578,7 @@ impl DashboardState {
                 ui.horizontal(|ui| {
                     ui.add_sized(
                         [320.0, 26.0],
-                        egui::TextEdit::singleline(&mut self.hw_process_filter).hint_text(tr(
-                            "🔍 Filter processes by name or PID...",
-                            "🔍 Lọc tiến trình theo tên hoặc PID...",
-                        )),
+                        egui::TextEdit::singleline(&mut self.hw_process_filter).hint_text(t("dashboard.filter_processes_name_pid")),
                     );
                 });
                 thin_divider(ui);
@@ -2679,7 +2596,7 @@ impl DashboardState {
                     setting_row_split(
                         ui,
                         |ui| {
-                            if danger_button(ui, tr("Force Quit", "Buộc thoát")).clicked() {
+                            if danger_button(ui, t("dashboard.force_quit")).clicked() {
                                 kill_target = Some((proc.pid, proc.name.clone()));
                             }
                             ui.label(
@@ -2759,27 +2676,24 @@ impl DashboardState {
         // 1. Page Header
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(tr("Clipboard History (SQLite)", "Lịch sử Clipboard (SQLite)"))
+                RichText::new(t("dashboard.clipboard_history_sqlite"))
                     .size(16.5)
                     .strong()
                     .color(p.text_primary),
             );
             tip_badge(
                 ui,
-                tr(
-                    "Automatically saves up to 1,000 copied texts, links, and screenshots in local SQLite.",
-                    "Tự động lưu trữ tối đa 1.000 đoạn văn bản, liên kết và hình ảnh chụp màn hình vào cơ sở dữ liệu SQLite cục bộ.",
-                ),
+                t("dashboard.automatically_saves_up_1_000"),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if danger_button(ui, tr("🗑 Clear Unpinned", "🗑 Xóa mục chưa ghim"))
+                if danger_button(ui, t("dashboard.clear_unpinned"))
                     .clicked()
                 {
                     let _ = core_clipboard::clear_unpinned_clipboard_items();
                     self.clip_textures.clear();
                     self.refresh_active_tab_now();
                 }
-                let priv_lbl = tr("🛡 Privacy & Retention", "🛡 Quyền riêng tư & Lưu giữ");
+                let priv_lbl = t("dashboard.privacy_retention");
                 if (if self.clip_show_privacy {
                     primary_button(ui, priv_lbl)
                 } else {
@@ -2797,7 +2711,7 @@ impl DashboardState {
                     ui,
                     &format!(
                         "⚡ {} ({})",
-                        tr("Open Left Drawer", "Mở Ngăn kéo Trái"),
+                        t("dashboard.open_left_drawer"),
                         self.input_cfg.clipboard_popup_shortcut
                     ),
                 )
@@ -2814,9 +2728,9 @@ impl DashboardState {
                 }
                 ui.label(
                     RichText::new(if enabled {
-                        tr("Recording", "Đang ghi")
+                        t("dashboard.recording")
                     } else {
-                        tr("Paused", "Tạm dừng")
+                        t("dashboard.paused")
                     })
                     .size(11.5)
                     .color(p.text_secondary),
@@ -2832,22 +2746,22 @@ impl DashboardState {
                 ui.horizontal(|ui| {
                     let all_lbl = format!(
                         "{} ({})",
-                        tr("All", "Tất cả"),
+                        t("common.all"),
                         self.clip_stats.total_items
                     );
                     let img_lbl = format!(
                         "🖼 {} ({})",
-                        tr("Images", "Hình ảnh"),
+                        t("common.images"),
                         self.clip_stats.image_items
                     );
                     let pin_lbl = format!(
                         "📌 {} ({})",
-                        tr("Pinned", "Đã ghim"),
+                        t("dashboard.pinned"),
                         self.clip_stats.pinned_items
                     );
                     for (fk, lbl) in [
                         ("all", all_lbl.as_str()),
-                        ("text", tr("📝 Text", "📝 Văn bản")),
+                        ("text", t("common.text")),
                         ("image", img_lbl.as_str()),
                         ("pinned", pin_lbl.as_str()),
                     ] {
@@ -2873,7 +2787,7 @@ impl DashboardState {
                     ui,
                     &format!(
                         "{}: {}/{}",
-                        tr("Stored", "Lưu trữ"),
+                        t("dashboard.stored"),
                         self.clip_stats.total_items,
                         self.clip_stats.max_capacity
                     ),
@@ -2896,10 +2810,7 @@ impl DashboardState {
                         [320.0, 27.0],
                         egui::TextEdit::singleline(&mut self.clip_query)
                             .vertical_align(egui::Align::Center)
-                            .hint_text(tr(
-                                "🔍 Search text, path, or source app...",
-                                "🔍 Tìm kiếm văn bản, đường dẫn, ứng dụng nguồn...",
-                            )),
+                            .hint_text(t("dashboard.search_text_path_source_app")),
                     );
                     if resp.changed() {
                         self.clip_page = 1;
@@ -2917,7 +2828,7 @@ impl DashboardState {
                                 .selected_text(format!(
                                     "{} / {}",
                                     self.clip_page_size,
-                                    tr("page", "trang")
+                                    t("dashboard.page")
                                 ))
                                 .show_ui(ui, |ui| {
                                     for sz in [15usize, 25, 50] {
@@ -2925,7 +2836,7 @@ impl DashboardState {
                                             .selectable_value(
                                                 &mut self.clip_page_size,
                                                 sz,
-                                                format!("{} / {}", sz, tr("page", "trang")),
+                                                format!("{} / {}", sz, t("dashboard.page")),
                                             )
                                             .changed()
                                         {
@@ -2941,7 +2852,7 @@ impl DashboardState {
                         if ui
                             .add_enabled(
                                 self.clip_page < self.clip_result.total_pages,
-                                egui::Button::new(tr("Next ▶", "Sau ▶"))
+                                egui::Button::new(t("dashboard.next"))
                                     .min_size(egui::vec2(0.0, 27.0)),
                             )
                             .clicked()
@@ -2952,11 +2863,11 @@ impl DashboardState {
                         ui.label(
                             RichText::new(format!(
                                 "{} {} / {} ({} {})",
-                                tr("Page", "Trang"),
+                                t("common.page"),
                                 self.clip_result.page,
                                 self.clip_result.total_pages,
                                 self.clip_result.total_matching,
-                                tr("items", "mục")
+                                t("common.items")
                             ))
                             .size(11.5)
                             .color(p.text_secondary),
@@ -2964,7 +2875,7 @@ impl DashboardState {
                         if ui
                             .add_enabled(
                                 self.clip_page > 1,
-                                egui::Button::new(tr("◀ Prev", "◀ Trước"))
+                                egui::Button::new(t("common.prev"))
                                     .min_size(egui::vec2(0.0, 27.0)),
                             )
                             .clicked()
@@ -2987,10 +2898,7 @@ impl DashboardState {
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.label(
-                            RichText::new(tr(
-                                "🛡 Clipboard Privacy & Auto-Retention",
-                                "🛡 Quyền riêng tư & Tự động dọn dẹp Clipboard",
-                            ))
+                            RichText::new(t("dashboard.clipboard_privacy_auto_retention"))
                             .size(13.0)
                             .strong()
                             .color(p.text_primary),
@@ -2998,10 +2906,10 @@ impl DashboardState {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let retention_label = |days: u32| -> &'static str {
                                 match days {
-                                    7 => tr("7 days", "7 ngày"),
-                                    30 => tr("30 days", "30 ngày"),
-                                    90 => tr("90 days", "90 ngày"),
-                                    _ => tr("Never (Keep 1,000)", "Không tự xóa (Giữ 1.000 mục)"),
+                                    7 => t("dashboard.k_7_days"),
+                                    30 => t("dashboard.k_30_days"),
+                                    90 => t("dashboard.k_90_days"),
+                                    _ => t("dashboard.never_keep_1_000"),
                                 }
                             };
                             ui.allocate_ui_with_layout(
@@ -3033,17 +2941,14 @@ impl DashboardState {
                                                             self.clip_settings.clone(),
                                                         );
                                                     self.refresh_active_tab_now();
-                                                    self.show_toast(tr(
-                                                        "Updated clipboard retention policy.",
-                                                        "Đã cập nhật thời gian lưu giữ Clipboard.",
-                                                    ));
+                                                    self.show_toast(t("dashboard.updated_clipboard_retention_policy"));
                                                 }
                                             }
                                         });
                                 },
                             );
                             ui.label(
-                                RichText::new(tr("Auto-delete unpinned:", "Tự xóa mục chưa ghim:"))
+                                RichText::new(t("dashboard.auto_delete_unpinned"))
                                     .size(11.5)
                                     .color(p.text_secondary),
                             );
@@ -3055,23 +2960,17 @@ impl DashboardState {
 
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(tr(
-                            "Excluded Apps (never recorded):",
-                            "Ứng dụng loại trừ (không lưu Clipboard):",
-                        ))
+                        RichText::new(t("dashboard.excluded_apps_never_recorded"))
                         .size(12.0)
                         .strong()
                         .color(p.text_secondary),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if secondary_button(ui, tr("↺ Reset Defaults", "↺ Khôi phục mặc định"))
+                        if secondary_button(ui, t("dashboard.reset_defaults"))
                             .clicked()
                         {
                             self.clip_settings = core_clipboard::reset_clipboard_excluded_apps();
-                            self.show_toast(tr(
-                                "Restored default excluded password managers.",
-                                "Đã khôi phục danh sách app bảo mật mặc định.",
-                            ));
+                            self.show_toast(t("dashboard.restored_default_excluded_password"));
                         }
                     });
                 });
@@ -3081,7 +2980,7 @@ impl DashboardState {
                     for b in &self.clip_settings.excluded_apps {
                         let btn_lbl = format!("{}  ×", b);
                         if secondary_button(ui, &btn_lbl)
-                            .on_hover_text(tr("Click to remove", "Nhấn để bỏ loại trừ"))
+                            .on_hover_text(t("common.click_remove"))
                             .clicked()
                         {
                             remove_bundle = Some(b.clone());
@@ -3110,7 +3009,7 @@ impl DashboardState {
                         let enter_add = resp.lost_focus()
                             && ui.input(|i| i.key_pressed(Key::Enter))
                             && !self.clip_new_exclude_bundle.trim().is_empty();
-                        if (secondary_button(ui, tr("+ Add Bundle ID", "+ Thêm Bundle ID"))
+                        if (secondary_button(ui, t("common.plus_add_bundle_id"))
                             .clicked()
                             || enter_add)
                             && !self.clip_new_exclude_bundle.trim().is_empty()
@@ -3139,10 +3038,7 @@ impl DashboardState {
                                 ui.spacing_mut().button_padding = egui::vec2(8.0, 5.5);
                                 ComboBox::from_id_salt("clip_add_running_app_combo")
                                     .width(210.0)
-                                    .selected_text(tr(
-                                        "+ Add running app...",
-                                        "+ Thêm app đang chạy...",
-                                    ))
+                                    .selected_text(t("common.plus_add_running_app"))
                                     .show_ui(ui, |ui| {
                                         if self.running_apps.is_empty() {
                                             self.running_apps = core_input::list_running_gui_apps();
@@ -3186,9 +3082,9 @@ impl DashboardState {
                     badge_pill(
                         ui,
                         if item.kind == "image" {
-                            tr("🖼 Image", "🖼 Hình ảnh")
+                            t("dashboard.image")
                         } else {
-                            tr("📝 Text", "📝 Văn bản")
+                            t("common.text")
                         },
                         p.accent_text,
                         p.accent_soft,
@@ -3207,14 +3103,14 @@ impl DashboardState {
                             act_del = Some(item.id);
                         }
                         let pin_lbl = if item.is_pinned {
-                            tr("📌 Pinned", "📌 Đã ghim")
+                            t("common.pinned")
                         } else {
-                            tr("📍 Pin", "📍 Ghim")
+                            t("dashboard.pin")
                         };
                         if secondary_button(ui, pin_lbl).clicked() {
                             act_pin = Some(item.id);
                         }
-                        if primary_button(ui, tr("📋 Copy", "📋 Sao chép")).clicked() {
+                        if primary_button(ui, t("dashboard.copy")).clicked() {
                             act_copy = Some(item.id);
                         }
                     });
@@ -3266,10 +3162,7 @@ impl DashboardState {
 
         if let Some(id) = act_copy {
             let _ = core_clipboard::activate_clipboard_item(id, false);
-            self.show_toast(tr(
-                "Copied item to macOS Clipboard!",
-                "Đã sao chép mục này vào Clipboard!",
-            ));
+            self.show_toast(t("dashboard.copied_item_macos_clipboard"));
             self.refresh_active_tab_now();
         }
         if let Some(id) = act_pin {
@@ -3292,31 +3185,22 @@ impl DashboardState {
         // 1. Page Header
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(tr(
-                    "Window Tiling & Snapping",
-                    "Chia Cửa sổ (Window Tiling)",
-                ))
+                RichText::new(t("dashboard.window_tiling_snapping"))
                 .size(16.5)
                 .strong()
                 .color(p.text_primary),
             );
             tip_badge(
                 ui,
-                tr(
-                    "Snap windows to halves, quarters, thirds, center 75%, maximize, or move across displays via hotkeys or screen edges.",
-                    "Chia nhanh cửa sổ theo Nửa màn hình, Góc 1/4, Chia 3 (1/3 & 2/3), Căn giữa 75% hoặc đẩy sang màn hình phụ.",
-                ),
+                t("dashboard.snap_windows_halves_quarters_thirds"),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if secondary_button(ui, tr("↺ Restore Defaults", "↺ Khôi phục mặc định"))
+                if secondary_button(ui, t("common.restore_defaults"))
                     .clicked()
                 {
                     self.window_shortcuts = core_window::reset_window_shortcuts();
                     core_input::sync_window_tiling_carbon_hotkeys();
-                    self.show_toast(tr(
-                        "Restored all 13 default window tiling shortcuts.",
-                        "Đã khôi phục toàn bộ phím tắt chia cửa sổ mặc định.",
-                    ));
+                    self.show_toast(t("dashboard.restored_all_13_default_window"));
                 }
 
                 let mut edge_en = self.input_cfg.edge_snap_enabled;
@@ -3325,14 +3209,11 @@ impl DashboardState {
                     self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
                 }
                 ui.label(
-                    RichText::new(tr("Edge Snap", "Kéo mép màn"))
+                    RichText::new(t("dashboard.edge_snap"))
                         .size(11.5)
                         .color(p.text_secondary),
                 )
-                .on_hover_text(tr(
-                    "Drag any window to Left/Right edge (1/2), Top center (Maximize), Top left/right bands (Top 1/2), Bottom edge (Bottom 1/2), or any Corner (1/4) with live preview.",
-                    "Kéo cửa sổ ra mép Trái/Phải (1/2), giữa mép Trên (Toàn màn hình), hai bên mép Trên (Nửa trên 1/2), mép Dưới (Nửa dưới 1/2), hoặc 4 Góc (1/4) kèm khung xem trước trực tiếp.",
-                ));
+                .on_hover_text(t("dashboard.drag_any_window_left_right"));
                 ui.add_space(6.0);
 
                 let mut snap_en = self.input_cfg.window_snapping_enabled;
@@ -3342,9 +3223,9 @@ impl DashboardState {
                 }
                 ui.label(
                     RichText::new(if snap_en {
-                        tr("Enabled", "Đã bật")
+                        t("dashboard.enabled")
                     } else {
-                        tr("Disabled", "Đã tắt")
+                        t("dashboard.disabled")
                     })
                     .size(11.5)
                     .color(p.text_secondary),
@@ -3360,27 +3241,24 @@ impl DashboardState {
                 ui.horizontal_wrapped(|ui| {
                     badge_pill(
                         ui,
-                        tr("⚠ Missing Accessibility", "⚠ Thiếu quyền Trợ năng"),
+                        t("dashboard.missing_accessibility"),
                         p.warning,
                         p.warning_soft,
                     );
                     ui.label(
-                        RichText::new(tr(
-                            "Grant Accessibility permission so Edge Snap and Window Tiling shortcuts work across all apps.",
-                            "Cần cấp quyền Accessibility (Trợ năng) để Kéo mép màn & phím tắt Chia cửa sổ hoạt động trên mọi app.",
-                        ))
+                        RichText::new(t("dashboard.grant_accessibility_permission_so_edge"))
                         .size(12.0)
                         .color(p.text_primary),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if secondary_button(ui, tr("🔄 Refresh", "🔄 Làm mới")).clicked() {
+                        if secondary_button(ui, t("dashboard.refresh_2")).clicked() {
                             self.permissions = core_window::get_permissions_status();
                             core_input::notify_permissions_changed();
                         }
-                        if secondary_button(ui, tr("↺ Reset TCC", "↺ Reset Quyền")).clicked() {
+                        if secondary_button(ui, t("common.reset_tcc")).clicked() {
                             self.trigger_reset_permissions_async(ui.ctx());
                         }
-                        if primary_button(ui, tr("Grant Accessibility", "Cấp quyền ngay"))
+                        if primary_button(ui, t("dashboard.grant_accessibility_2"))
                             .clicked()
                         {
                             core_window::request_or_open_permission("accessibility");
@@ -3404,7 +3282,7 @@ impl DashboardState {
             pill_tabs_frame().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let all_lbl =
-                        format!("{} ({})", tr("All", "Tất cả"), self.window_shortcuts.len());
+                        format!("{} ({})", t("common.all"), self.window_shortcuts.len());
                     if pill_tab_button(ui, self.tiling_category == "all", &all_lbl).clicked() {
                         self.tiling_category = "all".to_string();
                     }
@@ -3424,10 +3302,7 @@ impl DashboardState {
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    RichText::new(tr(
-                        "💡 Drag windows to screen edges or press shortcuts below",
-                        "💡 Kéo cửa sổ sát mép màn hình hoặc nhấn phím tắt bên dưới",
-                    ))
+                    RichText::new(t("dashboard.drag_windows_screen_edges_press"))
                     .size(11.0)
                     .color(p.text_muted),
                 );
@@ -3461,7 +3336,7 @@ impl DashboardState {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if secondary_button(ui, "▶")
-                            .on_hover_text(tr("Test on this window", "Thử trên cửa sổ này"))
+                            .on_hover_text(t("dashboard.test_window"))
                             .clicked()
                         {
                             let _ =
@@ -3544,10 +3419,7 @@ impl DashboardState {
         let mut picked: Option<(String, String)> = None;
         let mut pick_from_finder = false;
 
-        egui::Window::new(tr(
-            "📁 Select Application for Custom Mouse Profile",
-            "📁 Chọn Ứng dụng để gán cấu hình Chuột riêng",
-        ))
+        egui::Window::new(t("dashboard.select_application_custom_mouse_profile"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -3557,12 +3429,9 @@ impl DashboardState {
             ui.horizontal(|ui| {
                 ui.add_sized(
                     [280.0, 26.0],
-                    egui::TextEdit::singleline(&mut self.app_picker_filter).hint_text(tr(
-                        "🔍 Search /Applications...",
-                        "🔍 Tìm ứng dụng đã cài trên máy...",
-                    )),
+                    egui::TextEdit::singleline(&mut self.app_picker_filter).hint_text(t("dashboard.search_applications")),
                 );
-                if secondary_button(ui, tr("📂 Browse Finder...", "📂 Duyệt Finder...")).clicked()
+                if secondary_button(ui, t("dashboard.browse_finder")).clicked()
                 {
                     pick_from_finder = true;
                 }
@@ -3602,11 +3471,11 @@ impl DashboardState {
                             if already {
                                 badge_pill(
                                     ui,
-                                    tr("✓ Added", "✓ Đã có"),
+                                    t("dashboard.added"),
                                     p.success,
                                     p.success_soft,
                                 );
-                            } else if primary_button(ui, tr("+ Select", "+ Chọn")).clicked() {
+                            } else if primary_button(ui, t("dashboard.plus_select")).clicked() {
                                 picked = Some((app.bundle_id.clone(), app.app_name.clone()));
                             }
                         });
@@ -3650,7 +3519,7 @@ impl DashboardState {
         let mut do_start_confirm = false;
         let mut do_install: Option<(String, String)> = None;
 
-        egui::Window::new(tr("ℹ About Mac Omni Tool", "ℹ Giới thiệu Mac Omni Tool"))
+        egui::Window::new(t("dashboard.about_mac_omni_tool"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -3707,19 +3576,13 @@ impl DashboardState {
                             ui.vertical(|ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 ui.label(
-                                    RichText::new(tr(
-                                        "🔔 Software Update & Notifications (User-Controlled)",
-                                        "🔔 Kiểm Tra & Cập Nhật Phiên Bản (Chủ Động)",
-                                    ))
+                                    RichText::new(t("dashboard.software_update_notifications_user"))
                                     .size(12.5)
                                     .strong()
                                     .color(p.accent_text),
                                 );
                                 ui.label(
-                                    RichText::new(tr(
-                                        "Only notifies when a new release is out — never updates automatically without confirmation.",
-                                        "Chỉ thông báo khi có bản mới — tuyệt đối không tự động cập nhật khi chưa xác nhận.",
-                                    ))
+                                    RichText::new(t("dashboard.only_notifies_when_new_release"))
                                     .size(11.0)
                                     .color(p.text_muted),
                                 );
@@ -3731,19 +3594,13 @@ impl DashboardState {
 
                     if checking {
                         ui.label(
-                            RichText::new(tr(
-                                "⏳ Checking GitHub Releases for new version...",
-                                "⏳ Đang kiểm tra phiên bản mới trên GitHub...",
-                            ))
+                            RichText::new(t("dashboard.checking_github_releases_new_version"))
                             .size(12.5),
                         );
                         ctx.request_repaint_after(Duration::from_millis(200));
                     } else if installing {
                         ui.label(
-                            RichText::new(tr(
-                                "⏳ Downloading, verifying SHA-256 & installing update...",
-                                "⏳ Đang tải về, kiểm tra SHA-256 và cài đặt bản cập nhật...",
-                            ))
+                            RichText::new(t("dashboard.downloading_verifying_sha_256_installing"))
                             .size(12.5)
                             .strong()
                             .color(p.accent_text),
@@ -3755,7 +3612,7 @@ impl DashboardState {
                             |ui| {
                                 if secondary_button(
                                     ui,
-                                    tr("🔔 Turn On Notifications", "🔔 Bật thông báo cập nhật"),
+                                    t("dashboard.turn_notifications"),
                                 )
                                 .clicked()
                                 {
@@ -3763,7 +3620,7 @@ impl DashboardState {
                                 }
                                 if primary_button(
                                     ui,
-                                    tr("🔄 Check for Updates", "🔄 Kiểm tra cập nhật"),
+                                    t("dashboard.check_updates"),
                                 )
                                 .clicked()
                                 {
@@ -3771,17 +3628,10 @@ impl DashboardState {
                                 }
                             },
                             |ui| {
-                                let mode_lbl = if is_vi() {
-                                    format!(
-                                        "🔕 Đang tắt thông báo cập nhật tự động (Giữ v{})",
-                                        CURRENT_VERSION
-                                    )
-                                } else {
-                                    format!(
-                                        "🔕 Update notifications turned off (Keeping v{})",
-                                        CURRENT_VERSION
-                                    )
-                                };
+                                let mode_lbl = tf(
+                                    "update.checks_disabled_badge",
+                                    &[("version", CURRENT_VERSION)],
+                                );
                                 badge_pill(ui, &mode_lbl, p.text_secondary, p.bg_card);
                             },
                         );
@@ -3790,7 +3640,7 @@ impl DashboardState {
                             setting_row_split(
                                 ui,
                                 |ui| {
-                                    if secondary_button(ui, tr("🔄 Retry", "🔄 Thử lại")).clicked()
+                                    if secondary_button(ui, t("dashboard.retry")).clicked()
                                     {
                                         do_manual_check = true;
                                     }
@@ -3813,7 +3663,7 @@ impl DashboardState {
                             setting_row_split(
                                 ui,
                                 |ui| {
-                                    if secondary_button(ui, tr("🔄 Check", "🔄 Kiểm tra lại"))
+                                    if secondary_button(ui, t("dashboard.check"))
                                         .clicked()
                                     {
                                         do_manual_check = true;
@@ -3821,30 +3671,22 @@ impl DashboardState {
                                 },
                                 |ui| {
                                     if is_skipped {
-                                        let lbl = if is_vi() {
-                                            format!(
-                                                "📌 Đang giữ v{} (Đã bỏ qua bản v{})",
-                                                res.current_version, res.latest_version
-                                            )
-                                        } else {
-                                            format!(
-                                                "📌 Keeping v{} (Skipped v{})",
-                                                res.current_version, res.latest_version
-                                            )
-                                        };
+                                        let lbl = tf(
+                                            "update.keeping_skipped",
+                                            &[
+                                                ("current", &res.current_version),
+                                                ("latest", &res.latest_version),
+                                            ],
+                                        );
                                         badge_pill(ui, &lbl, p.text_secondary, p.bg_card);
                                     } else {
-                                        let lbl = if is_vi() {
-                                            format!(
-                                                "🎉 Có bản cập nhật mới v{}! (Hiện tại: v{})",
-                                                res.latest_version, res.current_version
-                                            )
-                                        } else {
-                                            format!(
-                                                "🎉 New Version v{} Available! (Current: v{})",
-                                                res.latest_version, res.current_version
-                                            )
-                                        };
+                                        let lbl = tf(
+                                            "update.new_available_badge",
+                                            &[
+                                                ("latest", &res.latest_version),
+                                                ("current", &res.current_version),
+                                            ],
+                                        );
                                         badge_pill(ui, &lbl, p.success, p.success_soft);
                                     }
                                 },
@@ -3892,17 +3734,10 @@ impl DashboardState {
                                     .inner_margin(Margin::same(10.0))
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
-                                        let prompt = if is_vi() {
-                                            format!(
-                                                "⚠️ Bạn có chắc chắn muốn tải về bản v{} và cập nhật ngay bây giờ không? Ứng dụng sẽ khởi động lại sau khi hoàn tất.",
-                                                res.latest_version
-                                            )
-                                        } else {
-                                            format!(
-                                                "⚠️ Download and install v{} now? The app will restart once completed.",
-                                                res.latest_version
-                                            )
-                                        };
+                                        let prompt = tf(
+                                            "update.confirm_prompt",
+                                            &[("version", &res.latest_version)],
+                                        );
                                         ui.label(
                                             RichText::new(prompt)
                                                 .size(12.0)
@@ -3913,10 +3748,7 @@ impl DashboardState {
                                         ui.horizontal(|ui| {
                                             if primary_button(
                                                 ui,
-                                                tr(
-                                                    "✅ Confirm Update & Restart",
-                                                    "✅ Đồng ý cập nhật & Khởi động lại",
-                                                ),
+                                                t("dashboard.confirm_update_restart"),
                                             )
                                             .clicked()
                                             {
@@ -3925,7 +3757,7 @@ impl DashboardState {
                                                     res.sha256_zip.clone(),
                                                 ));
                                             }
-                                            if secondary_button(ui, tr("✕ Cancel", "✕ Hủy"))
+                                            if secondary_button(ui, t("dashboard.cancel"))
                                                 .clicked()
                                             {
                                                 do_cancel_confirm = true;
@@ -3934,18 +3766,17 @@ impl DashboardState {
                                     });
                             } else {
                                 ui.horizontal_wrapped(|ui| {
-                                    let upd_btn_lbl = if is_vi() {
-                                        format!("⬆ Cập nhật lên v{}...", res.latest_version)
-                                    } else {
-                                        format!("⬆ Update to v{}...", res.latest_version)
-                                    };
+                                    let upd_btn_lbl = tf(
+                                        "update.button_update_to",
+                                        &[("version", &res.latest_version)],
+                                    );
                                     if primary_button(ui, &upd_btn_lbl).clicked() {
                                         do_start_confirm = true;
                                     }
                                     if !res.dmg_url.is_empty()
                                         && secondary_button(
                                             ui,
-                                            tr("💿 Download .dmg", "💿 Tải .dmg (Tự cài)"),
+                                            t("dashboard.download_dmg"),
                                         )
                                         .clicked()
                                     {
@@ -3954,20 +3785,18 @@ impl DashboardState {
                                             .spawn();
                                     }
                                     if !is_skipped {
-                                        let skip_lbl = if is_vi() {
-                                            format!("📌 Bỏ qua bản v{}", res.latest_version)
-                                        } else {
-                                            format!("📌 Skip v{}", res.latest_version)
-                                        };
+                                        let skip_lbl = tf(
+                                            "update.skip_version",
+                                            &[("version", &res.latest_version)],
+                                        );
                                         if secondary_button(ui, &skip_lbl).clicked() {
                                             do_skip_ver = Some(res.latest_version.clone());
                                         }
                                     } else {
-                                        let unskip_lbl = if is_vi() {
-                                            format!("↺ Bỏ chặn v{}", res.latest_version)
-                                        } else {
-                                            format!("↺ Unskip v{}", res.latest_version)
-                                        };
+                                        let unskip_lbl = tf(
+                                            "update.button_unskip",
+                                            &[("version", &res.latest_version)],
+                                        );
                                         if secondary_button(ui, &unskip_lbl).clicked() {
                                             do_unskip = true;
                                         }
@@ -3975,7 +3804,7 @@ impl DashboardState {
                                     if self.input_cfg.auto_check_updates
                                         && secondary_button(
                                             ui,
-                                            tr("🔕 Turn Off Checks", "🔕 Tắt thông báo"),
+                                            t("dashboard.turn_off_checks"),
                                         )
                                         .clicked()
                                     {
@@ -3990,7 +3819,7 @@ impl DashboardState {
                                     if self.input_cfg.auto_check_updates
                                         && secondary_button(
                                             ui,
-                                            tr("🔕 Turn Off Checks", "🔕 Tắt thông báo"),
+                                            t("dashboard.turn_off_checks"),
                                         )
                                         .clicked()
                                     {
@@ -3998,7 +3827,7 @@ impl DashboardState {
                                     }
                                     if secondary_button(
                                         ui,
-                                        tr("🔄 Check Again", "🔄 Kiểm tra lại"),
+                                        t("dashboard.check_again"),
                                     )
                                     .clicked()
                                     {
@@ -4006,24 +3835,17 @@ impl DashboardState {
                                     }
                                 },
                                 |ui| {
-                                    let lbl = if is_vi() {
-                                        format!(
-                                            "✅ Bạn đang dùng bản mới nhất (v{})",
-                                            res.current_version
-                                        )
-                                    } else {
-                                        format!(
-                                            "✅ Up to date (v{})",
-                                            res.current_version
-                                        )
-                                    };
+                                    let lbl = tf(
+                                        "update.up_to_date_badge",
+                                        &[("version", &res.current_version)],
+                                    );
                                     badge_pill(ui, &lbl, p.success, p.success_soft);
                                 },
                             );
                         }
                     } else if primary_button(
                         ui,
-                        tr("🔍 Check for Updates Now", "🔍 Kiểm tra Cập nhật ngay"),
+                        t("dashboard.check_updates_now"),
                     )
                     .clicked()
                     {
@@ -4052,20 +3874,14 @@ impl DashboardState {
                 self.input_cfg.skipped_update_version.clear();
                 self.dismissed_update_banner = false;
                 self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
-                self.show_toast(tr(
-                    "🔔 Turned on new version notifications.",
-                    "🔔 Đã bật thông báo khi có phiên bản mới.",
-                ));
+                self.show_toast(t("dashboard.turned_new_version_notifications"));
                 self.trigger_update_check_async(true);
             } else {
                 self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
                 self.dismissed_update_banner = true;
                 self.confirm_install_update = false;
                 *self.update_result.lock().unwrap() = None;
-                self.show_toast(tr(
-                    "🔕 Turned off automatic update notifications.",
-                    "🔕 Đã tắt thông báo kiểm tra cập nhật tự động.",
-                ));
+                self.show_toast(t("dashboard.turned_off_automatic_update_notifications"));
             }
         } else if let Some(skip_ver) = do_disable_checks {
             self.input_cfg.auto_check_updates = false;
@@ -4076,20 +3892,14 @@ impl DashboardState {
             self.dismissed_update_banner = true;
             self.confirm_install_update = false;
             *self.update_result.lock().unwrap() = None;
-            self.show_toast(tr(
-                "🔕 Turned off automatic update notifications.",
-                "🔕 Đã tắt thông báo kiểm tra cập nhật tự động.",
-            ));
+            self.show_toast(t("dashboard.turned_off_automatic_update_notifications"));
         } else if let Some(ver) = do_skip_ver {
             self.skip_update_version(&ver);
         } else if do_unskip {
             self.input_cfg.skipped_update_version.clear();
             self.dismissed_update_banner = false;
             self.input_cfg = core_input::update_input_config(self.input_cfg.clone());
-            self.show_toast(tr(
-                "🔔 Cleared skip preference for this update.",
-                "🔔 Đã bỏ qua trạng thái chặn thông báo phiên bản này.",
-            ));
+            self.show_toast(t("dashboard.cleared_skip_preference_update"));
         } else if do_manual_check {
             self.trigger_update_check_async(true);
         } else if do_start_confirm {
@@ -4265,6 +4075,9 @@ impl DashboardState {
                             }
                             "clipboard_popup_shortcut" => {
                                 self.input_cfg.clipboard_popup_shortcut = combo
+                            }
+                            "paste_plain_text_shortcut" => {
+                                self.input_cfg.paste_plain_text_shortcut = combo
                             }
                             "alt_tab_shortcut" => self.input_cfg.alt_tab_shortcut = combo,
                             "dashboard_shortcut" => self.input_cfg.dashboard_shortcut = combo,

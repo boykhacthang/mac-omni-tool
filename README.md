@@ -3,7 +3,7 @@
 > 🌐 **Language / Ngôn ngữ**: **[🇬🇧 English](README.md)** | [🇻🇳 Tiếng Việt](README.vi.md)
 
 [![Edition](https://img.shields.io/badge/Edition-Free_Community-10b981?style=flat-square)](#)
-[![Version](https://img.shields.io/badge/Version-2.4.0-3b82f6?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-2.5.0-3b82f6?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-Apple_Silicon_(arm64)-000000?style=flat-square&logo=apple)](#)
 [![Built with Rust](https://img.shields.io/badge/Built_with-Rust-dea584?style=flat-square&logo=rust)](#)
@@ -20,11 +20,12 @@ You can download the pre-built **`.dmg` Installer** or **`.zip` App Bundle** dir
 
 | Version | Status | 💿 macOS `.dmg` Installer | 🗜️ macOS `.zip` Portable | 📋 Release Page |
 | :--- | :--- | :--- | :--- | :--- |
-| **v2.4.0** | 🌟 **Latest Stable** | [**⬇️ Download `MacOmniTool-v2.4.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.4.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-macOS.zip) | [GitHub Release v2.4.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.4.0) |
-| **v2.3.6** | 📦 **Previous Stable** | [**⬇️ Download `MacOmniTool-v2.3.6-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.3.6-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-macOS.zip) | [GitHub Release v2.3.6](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.3.6) |
+| **v2.5.0** | 🌟 **Latest Stable** | [**⬇️ Download `MacOmniTool-v2.5.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip) | [GitHub Release v2.5.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.0) |
+| **v2.4.0** | 📦 **Previous Stable** | [**⬇️ Download `MacOmniTool-v2.4.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.4.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-macOS.zip) | [GitHub Release v2.4.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.4.0) |
+| **v2.3.6** | 📦 **Archive** | [**⬇️ Download `MacOmniTool-v2.3.6-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.3.6-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.3.6/MacOmniTool-v2.3.6-macOS.zip) | [GitHub Release v2.3.6](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.3.6) |
 
 ### ⚡ Quick Installation Steps (30 Seconds)
-1. Download **`MacOmniTool-v2.4.0-Installer.dmg`** above and double-click to open it.
+1. Download **`MacOmniTool-v2.5.0-Installer.dmg`** above and double-click to open it.
 2. Drag **`MacOmniTool.app`** into the **`Applications`** folder.
 3. **First Launch on a New Mac (Gatekeeper Bypass)**: Because this is a free community open-source app without a paid \$99/year Apple Developer notarization certificate, double-click **`Mo-Khoa-App-Tren-May-Moi.command`** inside the `.dmg` (or run the command below in Terminal once):
    ```bash
@@ -107,13 +108,25 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the complete changelog:
 3. **🔐 TCC Permissions Reset, `CGEventTap` Auto-Recovery & Mandatory SHA-256 Updater**:
    - Fixed unconditional TCC Reset (`Accessibility` & `ScreenCapture`) with automatic dead `CGEventTap` recovery and enforced `SHA256SUMS.txt` verification on GitHub API update fallback.
 
+### ✨ Version 2.5.0 — Quick Selection Action Bar, Chinese Translation, Plain-Text Paste & Scalable i18n
+See [`CHANGELOG.md`](CHANGELOG.md) for the complete changelog:
+1. **✨ Native Quick Selection Action Bar & Global Paste as Plain Text**:
+   - Floating Cocoa `.nonactivatingPanel` toolbar above highlighted text in any app: `Copy`, `Cut`/`Paste Plain`, `Open URL`, `Send Email`, `Web Search` (Chrome-first with default fallback), `Open Maps`, `Aa` word count & case transform, instant offline currency/temperature/unit/timezone converter, and inline streaming offline Translate (`VI | EN | JA | ZH-S | ZH-T`).
+   - Off-main-thread AX lookup with safe `Cmd+C` restore fallback + global **`Cmd+Shift+Option+V`** Paste as Plain Text shortcut.
+2. **🇨🇳 Simplified & Traditional Chinese Translation + Copy Translated Image**:
+   - Full `zh-Hans` / `zh-Hant` support across Apple Translation and ICU script transforms, WYSIWYG **`🖼️ Copy Translated Image`** PNG export, and a compact 2-row Live Translation HUD.
+3. **🌐 Single-File-Per-Language i18n Architecture (`locales/*.json`) & Clean UI**:
+   - Auto-discovered `locales/*.json` catalogs (`704` keys), dynamic language selectors across Rust & Swift, automatic CJK font loading, key/placeholder parity tests, and clean competitor-free UI strings.
+
 ---
 
 ## 🏗️ Modular Project Structure
 
 ```text
 mac-omni-tool/
-├── Cargo.toml                      # Rust Workspace configuration (v2.4.0, MIT License)
+├── Cargo.toml                      # Rust Workspace configuration (v2.5.0, MIT License)
+├── build.rs                        # Build-time locale JSON auto-discovery & Translation weak-link
+├── locales/                        # Single-file-per-language JSON catalogs (en.json, vi.json, ...)
 ├── LICENSE                         # MIT Open-Source License (Copyright (c) 2026 khacthang)
 ├── .github/FUNDING.yml             # GitHub Sponsors & Ko-fi configuration
 ├── build_installer_dmg.sh          # Release bundler for MacOmniTool.app, .dmg & .zip
@@ -124,7 +137,7 @@ mac-omni-tool/
 │   ├── main.rs                     # Bootstrap & winit EventLoop coordinator
 │   ├── config_io.rs                # JSON Configuration Export / Import backup
 │   ├── events.rs                   # AppUserEvent definitions & screenshot session state
-│   ├── i18n.rs                     # Bilingual EN/VI translations & UI preferences
+│   ├── i18n.rs                     # Embedded JSON catalog lookup (t/tf), CJK check & UI preferences
 │   ├── macos_window.rs             # NSWindow styling, Dock icon policy & Cocoa snapping
 │   ├── menubar.rs                  # Native NSStatusBar item (❖) & Keep Awake status
 │   ├── single_instance.rs          # flock single-instance lock & wakeup IPC
