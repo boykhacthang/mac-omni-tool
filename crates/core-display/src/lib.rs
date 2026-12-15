@@ -46,9 +46,10 @@ pub use selection_popup::{
 pub use translate::{
     addon_directory, addon_model_path, cancel_translation_addon_download, detect_text_language,
     get_translation_addon_download_progress, get_translation_capability, language_display_name,
-    merge_wrapped_sentences, open_macos_translation_language_settings, remove_translation_addon,
-    should_skip_translation, start_translation_addon_download, translate_blocks_chunked,
-    translate_region_png, AddonDownloadProgress, LiveTranslationResult, TranslatedBlock, TranslationCapabilityKind,
+    merge_wrapped_sentences, normalize_lang_code, open_macos_translation_language_settings,
+    remove_translation_addon, should_auto_translate_blocks, should_skip_translation,
+    start_translation_addon_download, translate_blocks_chunked, translate_region_png,
+    AddonDownloadProgress, LiveTranslationResult, TranslatedBlock, TranslationCapabilityKind,
     TranslationCapabilityStatus, TranslationFailure,
 };
 
@@ -265,6 +266,72 @@ mod tests {
         assert!(!should_skip_translation(
             "This longer English error description should still be translated properly.",
             "ja"
+        ));
+    }
+
+    #[test]
+    fn test_should_auto_translate_blocks_skips_same_language_and_non_text() {
+        let mk = |lines: &[&str]| -> Vec<OcrTextBlock> {
+            lines
+                .iter()
+                .enumerate()
+                .map(|(i, s)| OcrTextBlock {
+                    text: (*s).to_string(),
+                    x: 0.05,
+                    y: 0.1 * (i as f32 + 1.0),
+                    w: 0.8,
+                    h: 0.08,
+                })
+                .collect()
+        };
+
+        // Same language pairs must NOT auto-translate
+        assert!(!should_auto_translate_blocks(
+            &mk(&["Tự động dịch ngay sau khi kéo chọn vùng"]),
+            "vi"
+        ));
+        assert!(!should_auto_translate_blocks(
+            &mk(&["TÌM KIẾM", "BÁO CÁO"]),
+            "vi"
+        ));
+        assert!(!should_auto_translate_blocks(
+            &mk(&["Tự động dịch vùng"]),
+            "vi-VN"
+        ));
+        assert!(!should_auto_translate_blocks(
+            &mk(&["Open Settings and copy selected text"]),
+            "en"
+        ));
+        assert!(!should_auto_translate_blocks(&mk(&["設定を開く"]), "ja"));
+        assert!(!should_auto_translate_blocks(
+            &mk(&["选择屏幕区域进行翻译"]),
+            "zh-Hans"
+        ));
+        assert!(!should_auto_translate_blocks(
+            &mk(&["選擇螢幕區域進行翻譯"]),
+            "zh-Hant"
+        ));
+
+        // Empty or non-translatable tokens must NOT auto-translate
+        assert!(!should_auto_translate_blocks(&[], "vi"));
+        assert!(!should_auto_translate_blocks(
+            &mk(&["07:51", "100%", "https://example.com"]),
+            "vi"
+        ));
+
+        // Different language pairs with real text MUST auto-translate
+        assert!(should_auto_translate_blocks(
+            &mk(&["Open Settings", "Translate region live"]),
+            "vi"
+        ));
+        assert!(should_auto_translate_blocks(
+            &mk(&["Cài đặt hệ thống", "Tự động dịch"]),
+            "en"
+        ));
+        assert!(should_auto_translate_blocks(&mk(&["設定を開く"]), "vi"));
+        assert!(should_auto_translate_blocks(
+            &mk(&["选择屏幕区域进行翻译"]),
+            "zh-Hant"
         ));
     }
 }

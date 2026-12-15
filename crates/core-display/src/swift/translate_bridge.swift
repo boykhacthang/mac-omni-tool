@@ -198,9 +198,9 @@ public func omniSwiftDetectLang(_ textPtr: UnsafePointer<CChar>) -> UnsafeMutabl
     var hasHangul = false
     var hasHan = false
     var hasViDiacritic = false
-    let viSpecific: Set<Character> = Set("ăâđêôơưĂÂĐÊÔƠƯáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ")
+    let viSpecific: Set<Character> = Set("ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ")
 
-    for ch in text {
+    for ch in text.lowercased() {
         if viSpecific.contains(ch) {
             hasViDiacritic = true
         }

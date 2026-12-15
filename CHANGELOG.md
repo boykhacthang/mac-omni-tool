@@ -2,6 +2,17 @@
 
 All notable changes to **Mac Omni Tool** (Apple Silicon `arm64`) are documented in this file.
 
+## [2.5.1] - 2026-12-15
+
+### Changed & Fixed
+- **Smart Auto-Translate Same-Language Skip (`core-display`, `screenshot.rs`)**:
+  - Added `should_auto_translate_blocks` and separated `start_live_translate_auto` from manual translation so enabling "Auto-translate immediately after dragging selection" runs OCR & language detection silently and skips opening the translation overlay/HUD whenever the detected source language already matches the target language (e.g., Vietnamese → Vietnamese, English → English, Japanese → Japanese, Simplified/Traditional Chinese matching) or when the selection contains no translatable text (empty/numbers/timestamps/URLs).
+  - Session OCR caching is preserved so manually clicking Translate (`Cmd+T`) still opens immediately to switch target languages.
+- **Uppercase Vietnamese Language Detection (`translate_bridge.swift`, `translate.rs`)**:
+  - Normalized text to lowercase before checking Vietnamese diacritics in `omni_swift_detect_lang` and `detect_text_language` so ALL-CAPS Vietnamese headings (e.g., `TÌM KIẾM`, `BÁO CÁO`) are accurately recognized as `vi`.
+
+---
+
 ## [2.5.0] - 2026-12-10
 
 ### Added

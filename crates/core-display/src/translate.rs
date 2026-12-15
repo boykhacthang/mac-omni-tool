@@ -140,7 +140,7 @@ pub fn language_display_name(code: &str) -> &'static str {
     }
 }
 
-fn normalize_lang_code(code: &str) -> String {
+pub fn normalize_lang_code(code: &str) -> String {
     let low = code.trim().to_ascii_lowercase();
     if low.starts_with("vi") {
         "vi".to_string()
@@ -210,7 +210,7 @@ pub fn detect_text_language(text: &str) -> String {
         }
     }
     // Pure Rust fallback if compiled without Swift bridge
-    for ch in text.chars() {
+    for ch in text.to_lowercase().chars() {
         let u = ch as u32;
         if (0x3040..=0x30FF).contains(&u) {
             return "ja".to_string();
@@ -218,7 +218,7 @@ pub fn detect_text_language(text: &str) -> String {
         if (0xAC00..=0xD7AF).contains(&u) {
             return "ko".to_string();
         }
-        if "ăâđêôơưĂÂĐÊÔƠƯáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ"
+        if "ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ"
             .contains(ch)
         {
             return "vi".to_string();
@@ -650,6 +650,29 @@ pub fn should_skip_translation(text: &str, source_lang: &str) -> bool {
     }
 
     false
+}
+
+/// Returns `true` when automatic translation on region capture should proceed for `blocks`.
+/// Returns `false` when there are no blocks, when the detected source language already matches
+/// `target_lang` (e.g. Vietnamese -> Vietnamese), or when every block is non-translatable
+/// (pure numbers, timestamps, URLs, etc.).
+pub fn should_auto_translate_blocks(blocks: &[OcrTextBlock], target_lang: &str) -> bool {
+    if blocks.is_empty() {
+        return false;
+    }
+    let joined = blocks
+        .iter()
+        .map(|b| b.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source_lang = detect_text_language(&joined);
+    let target = normalize_lang_code(target_lang);
+    if source_lang == target {
+        return false;
+    }
+    blocks
+        .iter()
+        .any(|b| !should_skip_translation(&b.text, &source_lang))
 }
 
 fn build_partial_result(

@@ -138,6 +138,7 @@ pub struct ScreenshotSlotUi {
     translate_merge_sentences: bool,
     translate_target_lang: String,
     translate_seq: Arc<AtomicU64>,
+    translate_auto_reveal_seq: Arc<AtomicU64>,
     cached_ocr_blocks: Arc<Mutex<Option<Vec<core_display::OcrTextBlock>>>>,
     translate_result_cache: Arc<
         Mutex<std::collections::HashMap<(String, bool), core_display::LiveTranslationResult>>,
@@ -184,6 +185,7 @@ impl ScreenshotSlotUi {
             translate_merge_sentences: false,
             translate_target_lang: "vi".to_string(),
             translate_seq: Arc::new(AtomicU64::new(0)),
+            translate_auto_reveal_seq: Arc::new(AtomicU64::new(0)),
             cached_ocr_blocks: Arc::new(Mutex::new(None)),
             translate_result_cache: Arc::new(Mutex::new(std::collections::HashMap::new())),
             translate_hidden_blocks: std::collections::HashSet::new(),
@@ -234,6 +236,7 @@ impl ScreenshotSlotUi {
 
     pub fn clear_translate_state(&mut self) {
         self.translate_seq.fetch_add(1, Ordering::SeqCst);
+        self.translate_auto_reveal_seq.store(0, Ordering::SeqCst);
         self.translate_active = false;
         self.last_translate_area_rect = None;
         self.last_translate_block_rects.clear();
@@ -246,6 +249,7 @@ impl ScreenshotSlotUi {
     /// Hide the active live-translation overlay for the current capture selection while keeping
     /// OCR blocks, completed translations, and per-line toggles warm in the session cache.
     pub fn hide_translate_overlay(&mut self) {
+        self.translate_auto_reveal_seq.store(0, Ordering::SeqCst);
         let is_loading = matches!(
             *self.translate_job.lock().unwrap(),
             Some(TranslateJobState::Loading { .. })
@@ -432,6 +436,11 @@ impl ScreenshotSlotUi {
 
     pub fn render(&mut self, ctx: &egui::Context, proxy: &EventLoopProxy<AppUserEvent>) {
         self.repaint_proxy = Some(proxy.clone());
+        let cur_seq = self.translate_seq.load(Ordering::SeqCst);
+        if cur_seq > 0 && self.translate_auto_reveal_seq.load(Ordering::SeqCst) == cur_seq {
+            self.translate_auto_reveal_seq.store(0, Ordering::SeqCst);
+            self.translate_active = true;
+        }
         // Keyboard shortcuts: Escape cancels active text input first, else closes overlay;
         // Enter / Cmd+C copies, Cmd+S / Cmd+Shift+S saves, Cmd+Z undoes (when not editing text).
         let mut trigger_copy = false;
@@ -1453,7 +1462,7 @@ impl ScreenshotSlotUi {
                                 } else {
                                     cfg.live_translate_target_lang
                                 };
-                                self.start_live_translate(ctx, &tgt);
+                                self.start_live_translate_auto(ctx, &tgt);
                             }
                         }
                     }
@@ -2075,6 +2084,19 @@ impl ScreenshotSlotUi {
     }
 
     fn start_live_translate(&mut self, ctx: &egui::Context, target_lang: &str) {
+        self.start_live_translate_with_mode(ctx, target_lang, false);
+    }
+
+    fn start_live_translate_auto(&mut self, ctx: &egui::Context, target_lang: &str) {
+        self.start_live_translate_with_mode(ctx, target_lang, true);
+    }
+
+    fn start_live_translate_with_mode(
+        &mut self,
+        ctx: &egui::Context,
+        target_lang: &str,
+        auto_triggered: bool,
+    ) {
         self.commit_active_text_input();
         let Some(sel) = self.selection else {
             return;
@@ -2092,7 +2114,15 @@ impl ScreenshotSlotUi {
             .get(&cache_key)
             .cloned()
         {
+            if auto_triggered
+                && (core_display::normalize_lang_code(&cached_res.source_lang)
+                    == core_display::normalize_lang_code(&target)
+                    || cached_res.engine == "direct")
+            {
+                return;
+            }
             self.translate_seq.fetch_add(1, Ordering::SeqCst);
+            self.translate_auto_reveal_seq.store(0, Ordering::SeqCst);
             self.translate_active = true;
             self.translate_target_lang = target;
             *self.translate_job.lock().unwrap() = Some(TranslateJobState::Ready(cached_res));
@@ -2100,6 +2130,7 @@ impl ScreenshotSlotUi {
             return;
         }
         let my_seq = self.translate_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        self.translate_auto_reveal_seq.store(0, Ordering::SeqCst);
         let cached_opt = self.cached_ocr_blocks.lock().unwrap().clone();
         let png_bytes_opt = if cached_opt.is_none() {
             let b = self.crop_raw_png(sel);
@@ -2111,18 +2142,21 @@ impl ScreenshotSlotUi {
             None
         };
 
-        self.translate_active = true;
         self.translate_target_lang = target.clone();
-        *self.translate_job.lock().unwrap() = Some(TranslateJobState::Loading {
-            done: 0,
-            total: 0,
-            partial: None,
-        });
+        if !auto_triggered {
+            self.translate_active = true;
+            *self.translate_job.lock().unwrap() = Some(TranslateJobState::Loading {
+                done: 0,
+                total: 0,
+                partial: None,
+            });
+        }
 
         let slot = self.translate_job.clone();
         let ocr_cache = self.cached_ocr_blocks.clone();
         let result_cache = self.translate_result_cache.clone();
         let seq_arc = self.translate_seq.clone();
+        let auto_reveal_seq = self.translate_auto_reveal_seq.clone();
         let merge_sentences = self.translate_merge_sentences;
         let ctx_bg = ctx.clone();
         let proxy_bg = self.repaint_proxy.clone();
@@ -2145,9 +2179,10 @@ impl ScreenshotSlotUi {
                         b
                     }
                     Err(err) => {
-                        if seq_arc.load(Ordering::SeqCst) == my_seq {
-                            *slot.lock().unwrap() =
-                                Some(TranslateJobState::Failed(core_display::TranslationFailure::OcrFailed(err)));
+                        if !auto_triggered && seq_arc.load(Ordering::SeqCst) == my_seq {
+                            *slot.lock().unwrap() = Some(TranslateJobState::Failed(
+                                core_display::TranslationFailure::OcrFailed(err),
+                            ));
                             wake_ui();
                         }
                         return;
@@ -2159,6 +2194,22 @@ impl ScreenshotSlotUi {
 
             if seq_arc.load(Ordering::SeqCst) != my_seq {
                 return;
+            }
+
+            if auto_triggered {
+                if !core_display::should_auto_translate_blocks(&blocks, &target) {
+                    return;
+                }
+                if seq_arc.load(Ordering::SeqCst) != my_seq {
+                    return;
+                }
+                *slot.lock().unwrap() = Some(TranslateJobState::Loading {
+                    done: 0,
+                    total: blocks.len(),
+                    partial: None,
+                });
+                auto_reveal_seq.store(my_seq, Ordering::SeqCst);
+                wake_ui();
             }
 
             let res = core_display::translate_blocks_chunked(
@@ -3799,6 +3850,57 @@ mod tests {
         assert!(slot.translate_result_cache.lock().unwrap().is_empty());
         assert!(slot.cached_ocr_blocks.lock().unwrap().is_none());
         assert!(slot.translate_hidden_blocks.is_empty());
+    }
+
+    #[test]
+    fn test_auto_translate_skips_same_language_and_keeps_manual_override() {
+        let mut slot = ScreenshotSlotUi::new(0);
+        slot.selection = Some(Rect::from_min_size(
+            egui::pos2(20.0, 20.0),
+            egui::vec2(240.0, 120.0),
+        ));
+        *slot.cached_ocr_blocks.lock().unwrap() = Some(vec![core_display::OcrTextBlock {
+            text: "Tự động dịch ngay sau khi kéo chọn vùng".to_string(),
+            x: 0.05,
+            y: 0.1,
+            w: 0.8,
+            h: 0.15,
+        }]);
+
+        let ctx = egui::Context::default();
+        slot.start_live_translate_auto(&ctx, "vi");
+        std::thread::sleep(std::time::Duration::from_millis(80));
+
+        // Same language (vi -> vi) in auto mode must NOT reveal overlay or populate job
+        assert!(!slot.translate_active);
+        assert_eq!(slot.translate_auto_reveal_seq.load(Ordering::SeqCst), 0);
+        assert!(slot.translate_job.lock().unwrap().is_none());
+        assert!(slot.cached_ocr_blocks.lock().unwrap().is_some());
+
+        // Cached same-language result is also skipped in auto mode
+        let direct_res = core_display::LiveTranslationResult {
+            source_lang: "vi".to_string(),
+            target_lang: "vi".to_string(),
+            engine: "direct".to_string(),
+            blocks: vec![],
+            full_original: "Tự động dịch".to_string(),
+            full_translated: "Tự động dịch".to_string(),
+        };
+        slot.translate_result_cache
+            .lock()
+            .unwrap()
+            .insert(("vi".to_string(), false), direct_res);
+        slot.start_live_translate_auto(&ctx, "vi");
+        assert!(!slot.translate_active);
+        assert!(slot.translate_job.lock().unwrap().is_none());
+
+        // Manual translate still opens the translation bar so user can switch target language
+        slot.start_live_translate(&ctx, "vi");
+        assert!(slot.translate_active);
+        assert!(matches!(
+            *slot.translate_job.lock().unwrap(),
+            Some(TranslateJobState::Ready(_))
+        ));
     }
 
     #[test]
