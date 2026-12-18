@@ -4,7 +4,11 @@
 use crate::ffi::CGRect;
 use serde::{Deserialize, Serialize};
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::sync::OnceLock;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// One recognized line of text with normalized top-left bounding box `[0..1]`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -55,8 +59,180 @@ pub fn recognize_text_from_png(png_bytes: &[u8]) -> Result<String, String> {
     }
 }
 
+const OCR_WORKER_IDLE_TIMEOUT_MS: u64 = 75_000;
+const MAX_OCR_PNG_BYTES: usize = 64 * 1024 * 1024;
+
+struct OcrWorkerHandle {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+}
+
+static OCR_WORKER_POOL: OnceLock<Mutex<Option<OcrWorkerHandle>>> = OnceLock::new();
+
+/// Non-blocking reaper for an idle-exited `--ocr-worker` child process so no `<defunct>` zombie
+/// entry lingers after the 75s inactivity timeout.
+pub fn reap_idle_ocr_worker() {
+    let Some(lock) = OCR_WORKER_POOL.get() else {
+        return;
+    };
+    if let Ok(mut guard) = lock.try_lock() {
+        let exited = guard
+            .as_mut()
+            .and_then(|w| w.child.try_wait().ok())
+            .flatten()
+            .is_some();
+        if exited {
+            *guard = None;
+        }
+    }
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn spawn_ocr_worker(exe: &std::path::Path) -> Option<OcrWorkerHandle> {
+    let mut child = Command::new(exe)
+        .arg("--ocr-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdin = child.stdin.take()?;
+    let stdout = BufReader::new(child.stdout.take()?);
+    Some(OcrWorkerHandle {
+        child,
+        stdin,
+        stdout,
+    })
+}
+
+fn request_ocr_via_worker(
+    worker: &mut OcrWorkerHandle,
+    png_bytes: &[u8],
+) -> Option<Result<Vec<OcrTextBlock>, String>> {
+    if let Ok(Some(_)) = worker.child.try_wait() {
+        return None;
+    }
+    let len_le = (png_bytes.len() as u32).to_le_bytes();
+    worker.stdin.write_all(&len_le).ok()?;
+    worker.stdin.write_all(png_bytes).ok()?;
+    worker.stdin.flush().ok()?;
+
+    let mut line = String::new();
+    let n = worker.stdout.read_line(&mut line).ok()?;
+    if n == 0 {
+        return None;
+    }
+    serde_json::from_str::<Result<Vec<OcrTextBlock>, String>>(line.trim()).ok()
+}
+
+/// Headless stdio worker loop invoked when `mac-omni-tool` is launched with `--ocr-worker`.
+/// Keeps `Vision.framework` & Apple Neural Engine (`Espresso`) warm across rapid back-to-back OCR drags,
+/// then self-terminates after 75s of inactivity (or immediately when parent closes stdin) so the main
+/// Menu Bar daemon permanently reclaims ~30.5 MB of Neural Engine / `IOSurface` memory.
+pub fn run_ocr_worker_stdio_loop() -> ! {
+    static LAST_ACTIVE_MS: AtomicU64 = AtomicU64::new(0);
+    LAST_ACTIVE_MS.store(now_epoch_ms(), Ordering::Relaxed);
+
+    let _ = std::thread::Builder::new()
+        .name("ocr-worker-idle-watchdog".to_string())
+        .spawn(|| loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let last = LAST_ACTIVE_MS.load(Ordering::Relaxed);
+            let now = now_epoch_ms();
+            if last > 0 && now.saturating_sub(last) >= OCR_WORKER_IDLE_TIMEOUT_MS {
+                std::process::exit(0);
+            }
+        });
+
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut reader = stdin.lock();
+    let mut writer = stdout.lock();
+    let mut len_buf = [0u8; 4];
+
+    loop {
+        if reader.read_exact(&mut len_buf).is_err() {
+            std::process::exit(0);
+        }
+        LAST_ACTIVE_MS.store(now_epoch_ms(), Ordering::Relaxed);
+        let len = u32::from_le_bytes(len_buf) as usize;
+        let res: Result<Vec<OcrTextBlock>, String> = if len == 0 || len > MAX_OCR_PNG_BYTES {
+            Err("Dữ liệu ảnh OCR không hợp lệ".to_string())
+        } else {
+            let mut png_buf = vec![0u8; len];
+            if reader.read_exact(&mut png_buf).is_err() {
+                std::process::exit(0);
+            }
+            recognize_text_blocks_from_png_in_process(&png_buf)
+        };
+        LAST_ACTIVE_MS.store(now_epoch_ms(), Ordering::Relaxed);
+
+        let payload = serde_json::to_string(&res)
+            .unwrap_or_else(|_| "{\"Err\":\"Lỗi mã hóa kết quả OCR\"}".to_string());
+        if writer.write_all(payload.as_bytes()).is_err()
+            || writer.write_all(b"\n").is_err()
+            || writer.flush().is_err()
+        {
+            std::process::exit(0);
+        }
+    }
+}
+
 /// Extract recognized text blocks with normalized top-left bounding boxes `[0..1]` using Apple `Vision.framework`.
+/// Dispatches to an idle-timeout `--ocr-worker` child process when running inside the main `mac-omni-tool` binary
+/// so ~30.5 MB of `Espresso`/Neural Engine caches are returned to macOS after 75s idle; seamlessly runs in-process
+/// during `cargo test` or if `OMNI_OCR_IN_PROCESS=1`.
 pub fn recognize_text_blocks_from_png(png_bytes: &[u8]) -> Result<Vec<OcrTextBlock>, String> {
+    if png_bytes.is_empty() {
+        return Err("Dữ liệu ảnh trống".to_string());
+    }
+    if png_bytes.len() <= MAX_OCR_PNG_BYTES && std::env::var_os("OMNI_OCR_IN_PROCESS").is_none() {
+        if let Ok(exe) = std::env::current_exe() {
+            let is_main_bin = exe
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(|s| s == "mac-omni-tool")
+                .unwrap_or(false);
+            if is_main_bin {
+                let lock = OCR_WORKER_POOL.get_or_init(|| Mutex::new(None));
+                if let Ok(mut guard) = lock.lock() {
+                    if guard.is_none() {
+                        *guard = spawn_ocr_worker(&exe);
+                    }
+                    if let Some(ref mut w) = *guard {
+                        if let Some(res) = request_ocr_via_worker(w, png_bytes) {
+                            return res;
+                        }
+                    }
+                    // Worker exited or pipe broke; respawn once before falling back in-process
+                    if let Some(mut old) = guard.take() {
+                        let _ = old.child.kill();
+                        let _ = old.child.wait();
+                    }
+                    *guard = spawn_ocr_worker(&exe);
+                    if let Some(ref mut w) = *guard {
+                        if let Some(res) = request_ocr_via_worker(w, png_bytes) {
+                            return res;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    recognize_text_blocks_from_png_in_process(png_bytes)
+}
+
+/// In-process `Vision.framework` (`VNRecognizeTextRequest`) OCR implementation.
+pub fn recognize_text_blocks_from_png_in_process(
+    png_bytes: &[u8],
+) -> Result<Vec<OcrTextBlock>, String> {
     if png_bytes.is_empty() {
         return Err("Dữ liệu ảnh trống".to_string());
     }

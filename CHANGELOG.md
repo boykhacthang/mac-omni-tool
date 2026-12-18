@@ -2,6 +2,24 @@
 
 All notable changes to **Mac Omni Tool** (Apple Silicon `arm64`) are documented in this file.
 
+## [2.5.2] - 2026-12-18
+
+### Performance & Memory Optimization
+- **Metal `CAMetalLayer` & `IOSurface` Leak Fix (`macos_window.rs`, `gpu_ui/mod.rs`, `main.rs`)**:
+  - Pre-installed a balanced retain-count (`retainCount == 1`) `CAMetalLayer` before `wgpu::Instance::create_surface` (eliminating `wgpu-hal 22.0.0`'s `+1` `[CAMetalLayer new]` retain leak), and swapped to a lightweight empty `CALayer` + `CATransaction::flush` on hide after `device.poll(Maintain::Wait)`.
+  - Disabled 4x MSAA on fullscreen screenshot overlays (~128 MB peak GPU memory savings), reused parked screenshot `NSWindow`s instead of clearing/recreating them, and discarded mid-capture screenshot frames cleanly if canceled before reveal.
+  - Idle `IOSurface` footprint drops from ~640 MB to `0 KB`.
+- **`CGEventTap` & Background Thread AutoreleasePool Draining (`core-input`, `main.rs`, `menubar.rs`)**:
+  - Replaced `CFRunLoopRun()` with chunked `CFRunLoopRunInMode` inside `@autoreleasepool` scopes, wrapped `event_tap_callback`, `omni-input-state-cache`, `smooth_scroll`, `edge_snap`, and `menubar-status-ticker` in autorelease pools, cached a persistent `CGEventSourceRef`, deferred Edge Snap drag preview worker spawning until actual mouse drag, and deduplicated `NSStatusBarButton` title updates to stop `CFData` (~89 MB) and KVO churn.
+- **Zero-Copy `mmap` System Fonts & Lean Clipboard SQLite Pagination (`gpu_ui/mod.rs`, `core-clipboard`)**:
+  - Mapped system Vietnamese/CJK fonts (`Arial Unicode.ttf`, `PingFang`, `SFNS`) via read-only `libc::mmap` (`FontData::from_static`, `0 KB` dirty heap vs ~24.8 MB previously).
+  - Pushed `WHERE`/`LIMIT`/`OFFSET` into SQLite and omitted `full_text` from paginated display queries, loading `full_text` on demand via `get_clipboard_item_by_id`.
+- **Idle-Reclaimed Offline OCR Subprocess & Translation Cache (`core-display`, `translate_bridge.swift`, `main.rs`)**:
+  - Dispatched Vision OCR in the main binary to a warm `--ocr-worker` subprocess that self-terminates after 75s idle (reclaiming ~30.5 MB of `Vision`/`Espresso` Neural Engine memory, with non-blocking zombie reaping and seamless in-process fallback) and reused a TTL-cached `LanguageAvailability` singleton in Swift.
+- **Measured Impact**: Background/idle physical footprint reduced from **~793 MB** (peak **1.3 GB**) to **~21–55 MB** (peak **~335–380 MB**) on Apple Silicon.
+
+---
+
 ## [2.5.1] - 2026-12-15
 
 ### Changed & Fixed

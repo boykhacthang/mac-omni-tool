@@ -3,7 +3,7 @@
 > 🌐 **Language / Ngôn ngữ**: **[🇬🇧 English](README.md)** | [🇻🇳 Tiếng Việt](README.vi.md)
 
 [![Edition](https://img.shields.io/badge/Edition-Free_Community-10b981?style=flat-square)](#)
-[![Version](https://img.shields.io/badge/Version-2.5.1-3b82f6?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-2.5.2-3b82f6?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-Apple_Silicon_(arm64)-000000?style=flat-square&logo=apple)](#)
 [![Built with Rust](https://img.shields.io/badge/Built_with-Rust-dea584?style=flat-square&logo=rust)](#)
@@ -20,12 +20,12 @@ You can download the pre-built **`.dmg` Installer** or **`.zip` App Bundle** dir
 
 | Version | Status | 💿 macOS `.dmg` Installer | 🗜️ macOS `.zip` Portable | 📋 Release Page |
 | :--- | :--- | :--- | :--- | :--- |
-| **v2.5.1** | 🌟 **Latest Stable** | [**⬇️ Download `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
-| **v2.5.0** | 📦 **Previous Stable** | [**⬇️ Download `MacOmniTool-v2.5.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip) | [GitHub Release v2.5.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.0) |
-| **v2.4.0** | 📦 **Archive** | [**⬇️ Download `MacOmniTool-v2.4.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.4.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-macOS.zip) | [GitHub Release v2.4.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.4.0) |
+| **v2.5.2** | 🌟 **Latest Stable** | [**⬇️ Download `MacOmniTool-v2.5.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip) | [GitHub Release v2.5.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.2) |
+| **v2.5.1** | 📦 **Previous Stable** | [**⬇️ Download `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
+| **v2.5.0** | 📦 **Archive** | [**⬇️ Download `MacOmniTool-v2.5.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip) | [GitHub Release v2.5.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.0) |
 
 ### ⚡ Quick Installation Steps (30 Seconds)
-1. Download **`MacOmniTool-v2.5.1-Installer.dmg`** above and double-click to open it.
+1. Download **`MacOmniTool-v2.5.2-Installer.dmg`** above and double-click to open it.
 2. Drag **`MacOmniTool.app`** into the **`Applications`** folder.
 3. **First Launch on a New Mac (Gatekeeper Bypass)**: Because this is a free community open-source app without a paid \$99/year Apple Developer notarization certificate, double-click **`Mo-Khoa-App-Tren-May-Moi.command`** inside the `.dmg` (or run the command below in Terminal once):
    ```bash
@@ -124,13 +124,21 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the complete changelog:
 2. **🇻🇳 Uppercase Vietnamese Detection**:
    - Lowercased input before checking Vietnamese diacritics in both Swift (`omni_swift_detect_lang`) and Rust (`detect_text_language`) so ALL-CAPS Vietnamese headings are reliably detected as `vi`.
 
+### ✨ Version 2.5.2 — Major Memory Footprint Optimization (~793 MB → ~21–55 MB Idle)
+1. **🎨 Zero-Leak `CAMetalLayer` & Fullscreen Swapchain Reclaim**:
+   - Pre-installed a retain-balanced `CAMetalLayer` before `wgpu` surface creation and swapped to a lightweight `CALayer` on hide, eliminating ~626 MB of leaked swapchain `IOSurface`s (`0 KB` idle), disabled 4x MSAA on fullscreen screenshot overlays (~128 MB peak reduction), and reused parked overlay windows cleanly.
+2. **⚡ `@autoreleasepool` Draining & Zero-Copy `mmap` Fonts**:
+   - Wrapped `CGEventTap` (`CFRunLoopRunInMode`), background polling threads, and smooth scroll in Objective-C autorelease pools, deduplicated Menu Bar status KVO updates, and memory-mapped system fonts (`Arial Unicode.ttf`, `PingFang`, `SFNS`) read-only (`0 KB` dirty heap).
+3. **🧠 Lean SQLite Clipboard & 75s Idle `--ocr-worker` Isolation**:
+   - Moved Clipboard pagination/offsets into SQLite without loading `full_text` into RAM up front, reused a TTL-cached `LanguageAvailability` instance, and isolated Vision OCR into an auto-exiting `--ocr-worker` subprocess that frees ~30.5 MB of Neural Engine caches after 75s idle.
+
 ---
 
 ## 🏗️ Modular Project Structure
 
 ```text
 mac-omni-tool/
-├── Cargo.toml                      # Rust Workspace configuration (v2.5.1, MIT License)
+├── Cargo.toml                      # Rust Workspace configuration (v2.5.2, MIT License)
 ├── build.rs                        # Build-time locale JSON auto-discovery & Translation weak-link
 ├── locales/                        # Single-file-per-language JSON catalogs (en.json, vi.json, ...)
 ├── LICENSE                         # MIT Open-Source License (Copyright (c) 2026 khacthang)

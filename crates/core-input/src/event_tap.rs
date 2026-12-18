@@ -42,6 +42,7 @@ static DRAG_ACTIVE_SEQ: AtomicU64 = AtomicU64::new(0);
 static DRAG_START_X: AtomicI64 = AtomicI64::new(0);
 static DRAG_START_Y: AtomicI64 = AtomicI64::new(0);
 static DRAG_STARTED_WHILE_EDGE_SNAP: AtomicBool = AtomicBool::new(false);
+static DRAG_PREVIEW_SPAWNED: AtomicBool = AtomicBool::new(false);
 static SELECTION_POPUP_VISIBLE: AtomicBool = AtomicBool::new(false);
 static SEL_DOWN_X: AtomicI64 = AtomicI64::new(0);
 static SEL_DOWN_Y: AtomicI64 = AtomicI64::new(0);
@@ -87,6 +88,7 @@ pub(crate) fn reset_all_tap_held_states() {
     SUPPRESS_RIGHT_UP.store(false, Ordering::Relaxed);
     SUPPRESSED_OTHER_BTN_MASK.store(0, Ordering::Relaxed);
     DRAG_STARTED_WHILE_EDGE_SNAP.store(false, Ordering::Relaxed);
+    DRAG_PREVIEW_SPAWNED.store(false, Ordering::Relaxed);
     DRAG_ACTIVE_SEQ.store(0, Ordering::SeqCst);
     notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview);
     crate::smooth_scroll::stop_smooth_scroll_momentum();
@@ -107,91 +109,97 @@ fn start_background_state_cache() {
             let mut was_overlay_active = false;
             let mut tick_count: u64 = 0;
             loop {
-                if SIGNAL_SCREENSHOT_PENDING.swap(false, Ordering::SeqCst) {
-                    notify_overlay(UiOverlayEvent::TriggerScreenshotOverlay);
-                }
-                if SIGNAL_ESCAPE_PENDING.swap(false, Ordering::SeqCst) {
-                    reset_all_tap_held_states();
-                    notify_overlay_immediate(UiOverlayEvent::HideAllOverlays);
-                }
-
-                let overlay_active = OVERLAY_ESCAPE_ACTIVE.load(Ordering::SeqCst);
-                let cfg = crate::config::get_input_config();
-                CACHED_AX_TRUSTED.store(core_window::is_accessibility_trusted(), Ordering::Relaxed);
-
-                if !cfg.needs_event_tap() && !overlay_active {
-                    was_overlay_active = false;
-                    std::thread::sleep(std::time::Duration::from_millis(1000));
-                    continue;
-                }
-
-                tick_count = tick_count.wrapping_add(1);
-
-                if cfg.finder_cut_paste_enabled || cfg.external_mouse_enabled {
-                    let (bundle_id, _) = crate::spaces::frontmost_app_info();
-                    let is_finder = bundle_id == "com.apple.finder" || is_finder_frontmost();
-                    CACHED_FRONTMOST_IS_FINDER.store(is_finder, Ordering::Relaxed);
-                    if let Ok(mut guard) = CACHED_FRONTMOST_BUNDLE
-                        .get_or_init(|| Mutex::new(String::new()))
-                        .try_lock()
-                    {
-                        if *guard != bundle_id {
-                            *guard = bundle_id;
+                let sleep_ms = unsafe {
+                    let pool = objc_autoreleasePoolPush();
+                    let next_sleep_ms = (|| -> u64 {
+                        if SIGNAL_SCREENSHOT_PENDING.swap(false, Ordering::SeqCst) {
+                            notify_overlay(UiOverlayEvent::TriggerScreenshotOverlay);
                         }
-                    }
-                }
-
-                // Query WindowServer spaces immediately when an overlay is active (to auto-dismiss on Space swipe),
-                // or every 4th tick (~1.4s) when external mouse buttons need the total spaces count.
-                let needs_spaces_poll = overlay_active
-                    || (cfg.external_mouse_enabled
-                        && cfg.mouse_buttons_enabled
-                        && (tick_count % 4 == 1));
-                if needs_spaces_poll {
-                    let (total_spaces, _, cur_space) = crate::spaces::query_macos_spaces_counts();
-                    CACHED_TOTAL_SPACES.store(total_spaces.max(1) as i64, Ordering::Relaxed);
-
-                    // If user switched macOS Desktop Space (e.g. via physical F3 Mission Control or trackpad swipe)
-                    // while an overlay was ALREADY active, immediately dismiss all overlays so no window is left stranded.
-                    if was_overlay_active
-                        && overlay_active
-                        && last_space_index != 0
-                        && cur_space != 0
-                        && cur_space != last_space_index
-                    {
-                        if OVERLAY_ESCAPE_ACTIVE.load(Ordering::SeqCst) {
+                        if SIGNAL_ESCAPE_PENDING.swap(false, Ordering::SeqCst) {
                             reset_all_tap_held_states();
                             notify_overlay_immediate(UiOverlayEvent::HideAllOverlays);
                         }
-                    }
-                    if cur_space != 0 {
-                        last_space_index = cur_space;
-                    }
-                }
-                was_overlay_active = overlay_active;
 
-                if cfg.window_snapping_enabled && (tick_count % 3 == 1) {
-                    let shortcuts = core_window::get_window_shortcuts();
-                    if let Ok(mut guard) = CACHED_WINDOW_SHORTCUTS
-                        .get_or_init(|| Mutex::new(Vec::new()))
-                        .try_lock()
-                    {
-                        *guard = shortcuts;
-                    }
-                }
+                        let overlay_active = OVERLAY_ESCAPE_ACTIVE.load(Ordering::SeqCst);
+                        let cfg = crate::config::get_input_config();
+                        CACHED_AX_TRUSTED
+                            .store(core_window::is_accessibility_trusted(), Ordering::Relaxed);
 
-                // Verify CGEventTap stays enabled (self-heals after TCC toggle or WindowServer disable)
-                if tick_count % 4 == 2 {
-                    let trusted = CACHED_AX_TRUSTED.load(Ordering::Relaxed);
-                    let port = ACTIVE_TAP_PORT.load(Ordering::Relaxed) as CFMachPortRef;
-                    let should_active = trusted && (cfg.needs_event_tap() || overlay_active);
-                    if !port.is_null() && should_active {
-                        unsafe {
-                            if !CGEventTapIsEnabled(port) {
+                        if !cfg.needs_event_tap() && !overlay_active {
+                            was_overlay_active = false;
+                            return 1000;
+                        }
+
+                        tick_count = tick_count.wrapping_add(1);
+
+                        if cfg.finder_cut_paste_enabled || cfg.external_mouse_enabled {
+                            let (bundle_id, _) = crate::spaces::frontmost_app_info();
+                            let is_finder =
+                                bundle_id == "com.apple.finder" || is_finder_frontmost();
+                            CACHED_FRONTMOST_IS_FINDER.store(is_finder, Ordering::Relaxed);
+                            if let Ok(mut guard) = CACHED_FRONTMOST_BUNDLE
+                                .get_or_init(|| Mutex::new(String::new()))
+                                .try_lock()
+                            {
+                                if *guard != bundle_id {
+                                    *guard = bundle_id;
+                                }
+                            }
+                        }
+
+                        // Query WindowServer spaces immediately when an overlay is active (to auto-dismiss on Space swipe),
+                        // or every 4th tick (~1.4s) when external mouse buttons need the total spaces count.
+                        let needs_spaces_poll = overlay_active
+                            || (cfg.external_mouse_enabled
+                                && cfg.mouse_buttons_enabled
+                                && (tick_count % 4 == 1));
+                        if needs_spaces_poll {
+                            let (total_spaces, _, cur_space) =
+                                crate::spaces::query_macos_spaces_counts();
+                            CACHED_TOTAL_SPACES
+                                .store(total_spaces.max(1) as i64, Ordering::Relaxed);
+
+                            // If user switched macOS Desktop Space (e.g. via physical F3 Mission Control or trackpad swipe)
+                            // while an overlay was ALREADY active, immediately dismiss all overlays so no window is left stranded.
+                            if was_overlay_active
+                                && overlay_active
+                                && last_space_index != 0
+                                && cur_space != 0
+                                && cur_space != last_space_index
+                            {
+                                if OVERLAY_ESCAPE_ACTIVE.load(Ordering::SeqCst) {
+                                    reset_all_tap_held_states();
+                                    notify_overlay_immediate(UiOverlayEvent::HideAllOverlays);
+                                }
+                            }
+                            if cur_space != 0 {
+                                last_space_index = cur_space;
+                            }
+                        }
+                        was_overlay_active = overlay_active;
+
+                        if cfg.window_snapping_enabled && (tick_count % 3 == 1) {
+                            let shortcuts = core_window::get_window_shortcuts();
+                            if let Ok(mut guard) = CACHED_WINDOW_SHORTCUTS
+                                .get_or_init(|| Mutex::new(Vec::new()))
+                                .try_lock()
+                            {
+                                *guard = shortcuts;
+                            }
+                        }
+
+                        // Verify CGEventTap stays enabled (self-heals after TCC toggle or WindowServer disable)
+                        if tick_count % 4 == 2 {
+                            let trusted = CACHED_AX_TRUSTED.load(Ordering::Relaxed);
+                            let port = ACTIVE_TAP_PORT.load(Ordering::Relaxed) as CFMachPortRef;
+                            let should_active =
+                                trusted && (cfg.needs_event_tap() || overlay_active);
+                            if !port.is_null() && should_active && !CGEventTapIsEnabled(port) {
                                 CGEventTapEnable(port, true);
                                 if !CGEventTapIsEnabled(port) {
                                     // Tap mach port invalidated (e.g. after TCC reset); force recreation.
-                                    let rl = ACTIVE_TAP_RUNLOOP.swap(0, Ordering::SeqCst) as CFRunLoopRef;
+                                    let rl = ACTIVE_TAP_RUNLOOP.swap(0, Ordering::SeqCst)
+                                        as CFRunLoopRef;
                                     ACTIVE_TAP_PORT.store(0, Ordering::SeqCst);
                                     TAP_ATTEMPTED_WHILE_TRUSTED.store(false, Ordering::SeqCst);
                                     if !rl.is_null() {
@@ -200,10 +208,12 @@ fn start_background_state_cache() {
                                 }
                             }
                         }
-                    }
-                }
 
-                let sleep_ms = if overlay_active { 220 } else { 350 };
+                        if overlay_active { 220 } else { 350 }
+                    })();
+                    objc_autoreleasePoolPop(pool);
+                    next_sleep_ms
+                };
                 std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
             }
         });
@@ -246,6 +256,25 @@ pub fn notify_permissions_changed() {
 }
 
 unsafe extern "C" fn event_tap_callback(
+    proxy: CGEventTapProxy,
+    event_type: u32,
+    event: CGEventRef,
+    user_info: *mut c_void,
+) -> CGEventRef {
+    // Lock-free fast-path for continuous mouse-drag streams once the drag preview worker is already active
+    if event_type == K_CG_EVENT_LEFT_MOUSE_DRAGGED
+        && (!DRAG_STARTED_WHILE_EDGE_SNAP.load(Ordering::Relaxed)
+            || DRAG_PREVIEW_SPAWNED.load(Ordering::Relaxed))
+    {
+        return event;
+    }
+    let pool = objc_autoreleasePoolPush();
+    let out = event_tap_callback_inner(proxy, event_type, event, user_info);
+    objc_autoreleasePoolPop(pool);
+    out
+}
+
+unsafe fn event_tap_callback_inner(
     _proxy: CGEventTapProxy,
     event_type: u32,
     event: CGEventRef,
@@ -336,6 +365,7 @@ unsafe extern "C" fn event_tap_callback(
                 DRAG_START_X.store(loc.x.round() as i64, Ordering::Relaxed);
                 DRAG_START_Y.store(loc.y.round() as i64, Ordering::Relaxed);
                 DRAG_ACTIVE_SEQ.store(seq, Ordering::SeqCst);
+                DRAG_PREVIEW_SPAWNED.store(false, Ordering::Relaxed);
                 DRAG_STARTED_WHILE_EDGE_SNAP.store(true, Ordering::Relaxed);
                 if debug_edge_snap_enabled() {
                     eprintln!(
@@ -347,60 +377,6 @@ unsafe extern "C" fn event_tap_callback(
                         OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
                     );
                 }
-                let sx = loc.x;
-                let sy = loc.y;
-                std::thread::spawn(move || {
-                    core_window::record_edge_snap_drag_start_seq(seq, sx, sy);
-                    let mut last_preview: Option<(i32, i32, i32, i32, &'static str)> = None;
-                    loop {
-                        std::thread::sleep(std::time::Duration::from_millis(35));
-                        if DRAG_ACTIVE_SEQ.load(Ordering::SeqCst) != seq
-                            || !DRAG_STARTED_WHILE_EDGE_SNAP.load(Ordering::Relaxed)
-                            || OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
-                        {
-                            break;
-                        }
-                        let cur_pt = unsafe {
-                            let ev = CGEventCreate(std::ptr::null());
-                            if ev.is_null() {
-                                continue;
-                            }
-                            let pt = CGEventGetLocation(ev);
-                            CFRelease(ev);
-                            pt
-                        };
-                        let next = core_window::preview_edge_snap_for_drag(
-                            seq, sx, sy, cur_pt.x, cur_pt.y,
-                        )
-                        .map(|(x, y, w, h, l)| {
-                            (
-                                x.round() as i32,
-                                y.round() as i32,
-                                w.round() as i32,
-                                h.round() as i32,
-                                l,
-                            )
-                        });
-                        if next != last_preview {
-                            last_preview = next;
-                            match next {
-                                Some((x, y, w, h, l)) => {
-                                    notify_overlay_immediate(UiOverlayEvent::ShowEdgeSnapPreview {
-                                        x,
-                                        y,
-                                        w,
-                                        h,
-                                        layout: l.to_string(),
-                                    });
-                                }
-                                None => notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview),
-                            }
-                        }
-                    }
-                    if last_preview.is_some() {
-                        notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview);
-                    }
-                });
             } else {
                 if debug_edge_snap_enabled() {
                     eprintln!(
@@ -411,6 +387,7 @@ unsafe extern "C" fn event_tap_callback(
                     );
                 }
                 DRAG_ACTIVE_SEQ.store(0, Ordering::SeqCst);
+                DRAG_PREVIEW_SPAWNED.store(false, Ordering::Relaxed);
                 DRAG_STARTED_WHILE_EDGE_SNAP.store(false, Ordering::Relaxed);
             }
 
@@ -430,6 +407,7 @@ unsafe extern "C" fn event_tap_callback(
                     LEFT_IS_HELD.store(false, Ordering::Relaxed);
                     RIGHT_IS_HELD.store(false, Ordering::Relaxed);
                     DRAG_ACTIVE_SEQ.store(0, Ordering::SeqCst);
+                    DRAG_PREVIEW_SPAWNED.store(false, Ordering::Relaxed);
                     DRAG_STARTED_WHILE_EDGE_SNAP.store(false, Ordering::Relaxed);
                     SUPPRESS_RIGHT_UP.store(true, Ordering::Relaxed);
                     trigger_system_action(&cfg.mouse_chord_action);
@@ -437,16 +415,94 @@ unsafe extern "C" fn event_tap_callback(
                 }
             }
         }
+        K_CG_EVENT_LEFT_MOUSE_DRAGGED => {
+            if DRAG_STARTED_WHILE_EDGE_SNAP.load(Ordering::Relaxed)
+                && !OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
+                && DRAG_PREVIEW_SPAWNED
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed)
+                    .is_ok()
+            {
+                let seq = DRAG_ACTIVE_SEQ.load(Ordering::SeqCst);
+                let sx = DRAG_START_X.load(Ordering::Relaxed) as f64;
+                let sy = DRAG_START_Y.load(Ordering::Relaxed) as f64;
+                if seq != 0 {
+                    std::thread::spawn(move || {
+                        unsafe {
+                            let pool = objc_autoreleasePoolPush();
+                            core_window::record_edge_snap_drag_start_seq(seq, sx, sy);
+                            objc_autoreleasePoolPop(pool);
+                        }
+                        let mut last_preview: Option<(i32, i32, i32, i32, &'static str)> = None;
+                        loop {
+                            std::thread::sleep(std::time::Duration::from_millis(35));
+                            if DRAG_ACTIVE_SEQ.load(Ordering::SeqCst) != seq
+                                || !DRAG_STARTED_WHILE_EDGE_SNAP.load(Ordering::Relaxed)
+                                || OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed)
+                            {
+                                break;
+                            }
+                            let next = unsafe {
+                                let pool = objc_autoreleasePoolPush();
+                                let ev = CGEventCreate(std::ptr::null());
+                                let res = if !ev.is_null() {
+                                    let cur_pt = CGEventGetLocation(ev);
+                                    CFRelease(ev);
+                                    core_window::preview_edge_snap_for_drag(
+                                        seq, sx, sy, cur_pt.x, cur_pt.y,
+                                    )
+                                    .map(|(x, y, w, h, l)| {
+                                        (
+                                            x.round() as i32,
+                                            y.round() as i32,
+                                            w.round() as i32,
+                                            h.round() as i32,
+                                            l,
+                                        )
+                                    })
+                                } else {
+                                    last_preview
+                                };
+                                objc_autoreleasePoolPop(pool);
+                                res
+                            };
+                            if next != last_preview {
+                                last_preview = next;
+                                match next {
+                                    Some((x, y, w, h, l)) => {
+                                        notify_overlay_immediate(
+                                            UiOverlayEvent::ShowEdgeSnapPreview {
+                                                x,
+                                                y,
+                                                w,
+                                                h,
+                                                layout: l.to_string(),
+                                            },
+                                        );
+                                    }
+                                    None => notify_overlay_immediate(
+                                        UiOverlayEvent::HideEdgeSnapPreview,
+                                    ),
+                                }
+                            }
+                        }
+                        if last_preview.is_some() {
+                            notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview);
+                        }
+                    });
+                }
+            }
+        }
         K_CG_EVENT_LEFT_MOUSE_UP => {
             LEFT_IS_HELD.store(false, Ordering::Relaxed);
             let started = DRAG_STARTED_WHILE_EDGE_SNAP.swap(false, Ordering::Relaxed);
+            let was_dragged = DRAG_PREVIEW_SPAWNED.swap(false, Ordering::Relaxed);
             let seq = DRAG_ACTIVE_SEQ.swap(0, Ordering::SeqCst);
             let overlay = OVERLAY_ESCAPE_ACTIVE.load(Ordering::Relaxed);
             let loc = CGEventGetLocation(event);
-            if started {
+            if started && was_dragged {
                 notify_overlay_immediate(UiOverlayEvent::HideEdgeSnapPreview);
             }
-            if started && !overlay {
+            if started && was_dragged && !overlay {
                 let sx = DRAG_START_X.load(Ordering::Relaxed) as f64;
                 let sy = DRAG_START_Y.load(Ordering::Relaxed) as f64;
                 let dx = (loc.x - sx).abs();
@@ -458,13 +514,15 @@ unsafe extern "C" fn event_tap_callback(
                     );
                 }
                 if dx > 12.0 || dy > 12.0 {
-                    std::thread::spawn(move || {
+                    std::thread::spawn(move || unsafe {
+                        let pool = objc_autoreleasePoolPush();
                         let res = core_window::try_edge_snap_frontmost_window_with_drag(
                             seq, sx, sy, loc.x, loc.y,
                         );
                         if debug_edge_snap_enabled() {
                             eprintln!("[EDGE_SNAP][TAP] try_edge_snap result: {:?}", res);
                         }
+                        objc_autoreleasePoolPop(pool);
                     });
                 }
             } else if debug_edge_snap_enabled() {
@@ -797,6 +855,7 @@ pub fn start_global_input_tap() {
         .spawn(|| unsafe {
             let mask: u64 = (1 << K_CG_EVENT_LEFT_MOUSE_DOWN)
                 | (1 << K_CG_EVENT_LEFT_MOUSE_UP)
+                | (1 << K_CG_EVENT_LEFT_MOUSE_DRAGGED)
                 | (1 << K_CG_EVENT_RIGHT_MOUSE_DOWN)
                 | (1 << K_CG_EVENT_RIGHT_MOUSE_UP)
                 | (1 << K_CG_EVENT_KEY_DOWN)
@@ -806,19 +865,23 @@ pub fn start_global_input_tap() {
                 | (1 << K_CG_EVENT_OTHER_MOUSE_UP);
 
             loop {
+                let init_pool = objc_autoreleasePoolPush();
                 let trusted = core_window::is_accessibility_trusted();
                 CACHED_AX_TRUSTED.store(trusted, Ordering::Relaxed);
                 if !trusted {
                     TAP_ATTEMPTED_WHILE_TRUSTED.store(false, Ordering::SeqCst);
+                    objc_autoreleasePoolPop(init_pool);
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     continue;
                 }
                 if !crate::config::get_input_config().needs_event_tap() {
+                    objc_autoreleasePoolPop(init_pool);
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     continue;
                 }
                 // Only attempt CGEventTapCreate once per trust session so we NEVER trigger an endless OS permission dialog loop.
                 if TAP_ATTEMPTED_WHILE_TRUSTED.swap(true, Ordering::SeqCst) {
+                    objc_autoreleasePoolPop(init_pool);
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     continue;
                 }
@@ -831,6 +894,7 @@ pub fn start_global_input_tap() {
                     event_tap_callback,
                     std::ptr::null_mut(),
                 );
+                objc_autoreleasePoolPop(init_pool);
 
                 if !tap.is_null() {
                     ACTIVE_TAP_PORT.store(tap as i64, Ordering::SeqCst);
@@ -839,10 +903,25 @@ pub fn start_global_input_tap() {
                     let rl = CFRunLoopGetCurrent();
                     ACTIVE_TAP_RUNLOOP.store(rl as i64, Ordering::SeqCst);
                     CFRunLoopAddSource(rl, src, kCFRunLoopCommonModes);
-                    let should_enable = core_window::is_accessibility_trusted()
-                        && crate::config::get_input_config().needs_event_tap();
+                    let should_enable = {
+                        let p = objc_autoreleasePoolPush();
+                        let ok = core_window::is_accessibility_trusted()
+                            && crate::config::get_input_config().needs_event_tap();
+                        objc_autoreleasePoolPop(p);
+                        ok
+                    };
                     CGEventTapEnable(tap, should_enable);
-                    CFRunLoopRun();
+                    // Drain the thread's Objective-C autorelease pool after every handled SkyLight Mach source
+                    // so the 512-byte `CFData` backing each incoming `CGEventRef` is freed immediately.
+                    loop {
+                        let ev_pool = objc_autoreleasePoolPush();
+                        // kCFRunLoopRunFinished = 1, kCFRunLoopRunStopped = 2
+                        let status = CFRunLoopRunInMode(kCFRunLoopDefaultMode, 60.0, true);
+                        objc_autoreleasePoolPop(ev_pool);
+                        if status == 1 || status == 2 {
+                            break;
+                        }
+                    }
                     ACTIVE_TAP_PORT.store(0, Ordering::SeqCst);
                     ACTIVE_TAP_RUNLOOP.store(0, Ordering::SeqCst);
                     CFRelease(src);

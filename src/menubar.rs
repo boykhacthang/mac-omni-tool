@@ -606,7 +606,16 @@ pub unsafe fn set_status_button_title(button: *mut c_void, text: &str) {
     objc_autoreleasePoolPop(pool);
 }
 
+static LAST_STATUS_TITLE: OnceLock<Mutex<String>> = OnceLock::new();
+
 pub fn update_status_bar_title(title: &str) {
+    let cache = LAST_STATUS_TITLE.get_or_init(|| Mutex::new(String::new()));
+    if let Ok(mut guard) = cache.lock() {
+        if guard.as_str() == title {
+            return;
+        }
+        *guard = title.to_string();
+    }
     let ptr = STATUS_BUTTON_PTR.load(Ordering::SeqCst) as *mut c_void;
     unsafe {
         set_status_button_title(ptr, title);
@@ -626,6 +635,13 @@ pub unsafe fn set_status_item_visible(status_item: *mut c_void, visible: bool) {
 }
 
 pub fn set_status_bar_visible(visible: bool) {
+    if !visible {
+        if let Some(cache) = LAST_STATUS_TITLE.get() {
+            if let Ok(mut guard) = cache.lock() {
+                guard.clear();
+            }
+        }
+    }
     let ptr = STATUS_ITEM_PTR.load(Ordering::SeqCst) as *mut c_void;
     unsafe {
         set_status_item_visible(ptr, visible);

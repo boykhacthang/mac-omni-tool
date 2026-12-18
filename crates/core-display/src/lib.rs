@@ -32,7 +32,11 @@ pub use ffi::{CGDirectDisplayID, CGError, CGGammaValue, CGPoint, CGRect, CGSize}
 pub use models::{
     AudioDeviceInfo, AudioSystemState, DisplayColorState, DisplayInfo, DisplaySystemState,
 };
-pub use ocr::{recognize_text_blocks_from_png, recognize_text_from_png, OcrTextBlock};
+pub use ocr::{
+    reap_idle_ocr_worker, recognize_text_blocks_from_png,
+    recognize_text_blocks_from_png_in_process, recognize_text_from_png, run_ocr_worker_stdio_loop,
+    OcrTextBlock,
+};
 pub use screenshot::{
     capture_all_displays_png, capture_all_displays_rgba8, capture_display_png,
     capture_display_rgba8, decode_png_bytes_to_rgba8, find_display_containing_point,

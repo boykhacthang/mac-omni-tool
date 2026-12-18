@@ -99,9 +99,17 @@ fn spawn_smooth_scroll_worker() {
         });
 }
 
+fn shared_scroll_event_source() -> *mut std::ffi::c_void {
+    static SOURCE_PTR: OnceLock<usize> = OnceLock::new();
+    (*SOURCE_PTR
+        .get_or_init(|| unsafe { CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE) as usize }))
+        as *mut std::ffi::c_void
+}
+
 fn post_smooth_pixel_scroll(px_y: i32, px_x: i32, flags: u64) {
     unsafe {
-        let src = CGEventSourceCreate(K_CG_EVENT_SOURCE_STATE_HID_SYSTEM_STATE);
+        let pool = objc_autoreleasePoolPush();
+        let src = shared_scroll_event_source();
         let ev = CGEventCreateScrollWheelEvent(src, K_CG_SCROLL_EVENT_UNIT_PIXEL, 2, px_y, px_x);
         if !ev.is_null() {
             CGEventSetIntegerValueField(ev, K_CG_SCROLL_WHEEL_EVENT_IS_CONTINUOUS, 1);
@@ -126,9 +134,7 @@ fn post_smooth_pixel_scroll(px_y: i32, px_x: i32, flags: u64) {
             CGEventPost(K_CG_HID_EVENT_TAP, ev);
             CFRelease(ev);
         }
-        if !src.is_null() {
-            CFRelease(src);
-        }
+        objc_autoreleasePoolPop(pool);
     }
 }
 

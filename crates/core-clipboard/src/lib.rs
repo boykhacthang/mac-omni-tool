@@ -19,11 +19,11 @@ pub use pasteboard::{
 };
 pub use storage::{
     app_data_dir, clear_unpinned_clipboard_items, db_path, delete_clipboard_item,
-    get_clipboard_settings, get_clipboard_stats, images_dir, is_app_excluded_from_clipboard,
-    is_clipboard_enabled, prune_expired_clipboard_items, prune_expired_clipboard_items_before,
-    query_clipboard_items, query_clipboard_page, record_clipboard_entry,
-    reset_clipboard_excluded_apps, set_clipboard_enabled, toggle_pin_clipboard_item,
-    update_clipboard_settings,
+    get_clipboard_item_by_id, get_clipboard_settings, get_clipboard_stats, images_dir,
+    is_app_excluded_from_clipboard, is_clipboard_enabled, prune_expired_clipboard_items,
+    prune_expired_clipboard_items_before, query_clipboard_items, query_clipboard_page,
+    record_clipboard_entry, reset_clipboard_excluded_apps, set_clipboard_enabled,
+    toggle_pin_clipboard_item, update_clipboard_settings,
 };
 
 #[cfg(test)]
@@ -94,6 +94,43 @@ mod tests {
 
         // Clean up test entry
         assert!(delete_clipboard_item(found.id));
+    }
+
+    #[test]
+    fn test_clipboard_page_omits_full_text_and_fetches_by_id() {
+        let unique_hash = format!("unit_test_memopt_{}", now_unix_ms());
+        let long_payload = format!("{} — TAIL_TOKEN_MEM_OPT_ĐẶC_BIỆT", "A".repeat(340));
+        record_clipboard_entry(
+            "text",
+            &long_payload,
+            "",
+            long_payload.len() as i64,
+            &unique_hash,
+            "UnitTest",
+        );
+
+        // 1. Empty-query paginated poll must NOT allocate `full_text`
+        let fast_page = query_clipboard_page("", "text", 1, 50);
+        let listed = fast_page
+            .items
+            .iter()
+            .find(|i| i.content_hash == unique_hash)
+            .expect("Long item must appear in fast SQLite paginated query");
+        assert!(
+            listed.full_text.is_empty(),
+            "Paginated UI poll must omit full_text from memory"
+        );
+        assert_eq!(listed.preview_text.chars().count(), 280);
+
+        // 2. Unicode case-insensitive search beyond char 280 must still match
+        let search_page = query_clipboard_page("tail_token_mem_opt_đặc_biệt", "text", 1, 50);
+        assert!(search_page.items.iter().any(|i| i.id == listed.id));
+
+        // 3. Direct primary-key lookup fetches complete `full_text` for Copy/Paste
+        let fetched = get_clipboard_item_by_id(listed.id).expect("get_clipboard_item_by_id should find row");
+        assert_eq!(fetched.full_text, long_payload);
+
+        assert!(delete_clipboard_item(listed.id));
     }
 
     #[test]

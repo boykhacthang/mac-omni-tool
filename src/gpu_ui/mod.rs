@@ -127,87 +127,117 @@ impl GpuContext {
     }
 }
 
-/// Load lightweight macOS system fonts (< 2 MB total, shared via `Arc<FontData>` inside `GpuContext`)
-/// so Vietnamese diacritics (`ắ, ề, ộ, ư, đ...`), macOS symbols (`⌘, ⌥, ⌃, ⇧, ❖, ✓, ✕, ✎, ❐`),
-/// and emoji render with crisp, well-spaced glyphs and instant (< 10ms) startup.
-pub fn load_macos_vietnamese_fonts() -> FontDefinitions {
-    let mut fonts = FontDefinitions::default();
-
-    // Primary Proportional font: Arial.ttf (773 KB, static screen-optimized font with smooth curves
-    // and full Vietnamese coverage so characters render with round, crisp, anti-aliased geometry),
-    // with Verdana.ttf as fallback.
-    let proportional_candidates = [
-        ("macos_arial", "/System/Library/Fonts/Supplemental/Arial.ttf"),
-        ("macos_verdana", "/System/Library/Fonts/Supplemental/Verdana.ttf"),
-    ];
-    for (name, path) in proportional_candidates {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(name.to_string(), FontData::from_owned(bytes).into());
-            if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
-                fam.insert(0, name.to_string());
-            }
-            if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
-                fam.push(name.to_string());
-            }
-            break;
-        }
+/// Memory-map an immutable macOS system font file (`PROT_READ`, `MAP_PRIVATE`) as `&'static [u8]`
+/// so macOS backs the font with clean file-backed VM pages (0 KB dirty `Physical footprint`)
+/// instead of allocating multi-megabyte `Vec<u8>` buffers on `DefaultMallocZone` (e.g. 22.3 MB `Arial Unicode.ttf`).
+fn mmap_system_font_static(path: &str) -> Option<&'static [u8]> {
+    use std::os::unix::io::AsRawFd;
+    let file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len() as usize;
+    if len == 0 {
+        return None;
     }
-
-    // Primary Monospace font: Monaco.ttf (668 KB, static regular-weight 400 font with full Vietnamese coverage,
-    // unlike SFNSMono.ttf which is a variable font whose default unvaried master is thin weight 294.7).
-    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/Monaco.ttf") {
-        fonts
-            .font_data
-            .insert("macos_monaco".to_string(), FontData::from_owned(bytes).into());
-        if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
-            fam.insert(0, "macos_monaco".to_string());
-        }
-    }
-
-    // Lightweight Dingbats fallback (150 KB: ✓, ✕, ✎, ❐, ❖, ✂, ✥)
-    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/ZapfDingbats.ttf") {
-        fonts.font_data.insert(
-            "macos_dingbats".to_string(),
-            FontData::from_owned(bytes).into(),
+    unsafe {
+        let ptr = libc::mmap(
+            std::ptr::null_mut(),
+            len,
+            libc::PROT_READ,
+            libc::MAP_PRIVATE,
+            file.as_raw_fd(),
+            0,
         );
-        if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
-            fam.push("macos_dingbats".to_string());
+        if ptr == libc::MAP_FAILED || ptr.is_null() {
+            return None;
         }
-        if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
-            fam.push("macos_dingbats".to_string());
-        }
+        Some(std::slice::from_raw_parts(ptr as *const u8, len))
     }
-
-    // Apple Symbols fallback (874 KB: ⌘, ⌥, ⌃, ⇧, technical & geometric symbols)
-    if let Ok(bytes) = std::fs::read("/System/Library/Fonts/Apple Symbols.ttf") {
-        fonts.font_data.insert(
-            "macos_symbols".to_string(),
-            FontData::from_owned(bytes).into(),
-        );
-        if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
-            fam.push("macos_symbols".to_string());
-        }
-        if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
-            fam.push("macos_symbols".to_string());
-        }
-    }
-
-    // Ensure built-in emoji fonts are also available in Monospace
-    if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
-        if !fam.iter().any(|f| f == "NotoEmoji-Regular") {
-            fam.push("NotoEmoji-Regular".to_string());
-        }
-        if !fam.iter().any(|f| f == "emoji-icon-font") {
-            fam.push("emoji-icon-font".to_string());
-        }
-    }
-
-    fonts
 }
 
-/// On-demand CJK (Japanese/Chinese/Korean) fallback font loader.
+/// Load lightweight macOS system fonts via zero-copy read-only `mmap` (0 KB dirty heap, shared via `OnceLock`)
+/// so Vietnamese diacritics (`ắ, ề, ộ, ư, đ...`), macOS symbols (`⌘, ⌥, ⌃, ⇧, ❖, ✓, ✕, ✎, ❐`),
+/// and emoji render with crisp, well-spaced glyphs and instant (< 5ms) startup.
+pub fn load_macos_vietnamese_fonts() -> FontDefinitions {
+    static BASE_FONTS: std::sync::OnceLock<FontDefinitions> = std::sync::OnceLock::new();
+    BASE_FONTS
+        .get_or_init(|| {
+            let mut fonts = FontDefinitions::default();
+
+            // Primary Proportional font: Arial.ttf, with Verdana.ttf as fallback.
+            let proportional_candidates = [
+                ("macos_arial", "/System/Library/Fonts/Supplemental/Arial.ttf"),
+                ("macos_verdana", "/System/Library/Fonts/Supplemental/Verdana.ttf"),
+            ];
+            for (name, path) in proportional_candidates {
+                if let Some(slice) = mmap_system_font_static(path) {
+                    fonts
+                        .font_data
+                        .insert(name.to_string(), FontData::from_static(slice).into());
+                    if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
+                        fam.insert(0, name.to_string());
+                    }
+                    if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
+                        fam.push(name.to_string());
+                    }
+                    break;
+                }
+            }
+
+            // Primary Monospace font: Monaco.ttf
+            if let Some(slice) = mmap_system_font_static("/System/Library/Fonts/Monaco.ttf") {
+                fonts.font_data.insert(
+                    "macos_monaco".to_string(),
+                    FontData::from_static(slice).into(),
+                );
+                if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
+                    fam.insert(0, "macos_monaco".to_string());
+                }
+            }
+
+            // Lightweight Dingbats fallback (✓, ✕, ✎, ❐, ❖, ✂, ✥)
+            if let Some(slice) = mmap_system_font_static("/System/Library/Fonts/ZapfDingbats.ttf") {
+                fonts.font_data.insert(
+                    "macos_dingbats".to_string(),
+                    FontData::from_static(slice).into(),
+                );
+                if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
+                    fam.push("macos_dingbats".to_string());
+                }
+                if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
+                    fam.push("macos_dingbats".to_string());
+                }
+            }
+
+            // Apple Symbols fallback (⌘, ⌥, ⌃, ⇧, technical & geometric symbols)
+            if let Some(slice) = mmap_system_font_static("/System/Library/Fonts/Apple Symbols.ttf")
+            {
+                fonts.font_data.insert(
+                    "macos_symbols".to_string(),
+                    FontData::from_static(slice).into(),
+                );
+                if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
+                    fam.push("macos_symbols".to_string());
+                }
+                if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
+                    fam.push("macos_symbols".to_string());
+                }
+            }
+
+            // Ensure built-in emoji fonts are also available in Monospace
+            if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
+                if !fam.iter().any(|f| f == "NotoEmoji-Regular") {
+                    fam.push("NotoEmoji-Regular".to_string());
+                }
+                if !fam.iter().any(|f| f == "emoji-icon-font") {
+                    fam.push("emoji-icon-font".to_string());
+                }
+            }
+
+            fonts
+        })
+        .clone()
+}
+
+/// On-demand CJK (Japanese/Chinese/Korean) fallback font loader using zero-copy `mmap` (0 KB dirty heap).
 /// Attaches `Arial Unicode.ttf` to `ctx` only if `text` actually contains CJK characters,
 /// keeping app startup and screenshot overlay initialization instant (< 10ms).
 pub fn ensure_cjk_font_if_needed(ctx: &egui::Context, text: &str) {
@@ -229,14 +259,13 @@ pub fn ensure_cjk_font_if_needed(ctx: &egui::Context, text: &str) {
 
     static CJK_FONT_DATA: std::sync::OnceLock<Option<FontData>> = std::sync::OnceLock::new();
     let font_opt = CJK_FONT_DATA.get_or_init(|| {
-        std::fs::read("/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
-            .ok()
-            .map(FontData::from_owned)
+        mmap_system_font_static("/System/Library/Fonts/Supplemental/Arial Unicode.ttf")
+            .map(FontData::from_static)
     });
     if let Some(font_data) = font_opt {
         let mut defs = load_macos_vietnamese_fonts();
         defs.font_data
-            .insert("macos_arial_unicode".to_string(), font_data.clone());
+            .insert("macos_arial_unicode".to_string(), font_data.clone().into());
         if let Some(fam) = defs.families.get_mut(&FontFamily::Proportional) {
             fam.push("macos_arial_unicode".to_string());
         }
@@ -303,13 +332,20 @@ pub struct WindowGpuSurface {
     pub transparent: bool,
     pub last_theme_light: Option<bool>,
     pub last_scale_factor: Option<f32>,
+    pub allow_msaa: bool,
     pub msaa_samples: u32,
     pub msaa_view: Option<wgpu::TextureView>,
     pub msaa_size: (u32, u32),
 }
 
 impl WindowGpuSurface {
-    pub fn new(gpu: &GpuContext, window: Arc<Window>, transparent: bool, create_surface_now: bool) -> Self {
+    pub fn new(
+        gpu: &GpuContext,
+        window: Arc<Window>,
+        transparent: bool,
+        allow_msaa: bool,
+        create_surface_now: bool,
+    ) -> Self {
         let egui_ctx = egui::Context::default();
         let viewport_id = egui_ctx.viewport_id();
         let egui_state = egui_winit::State::new(
@@ -353,6 +389,7 @@ impl WindowGpuSurface {
             transparent,
             last_theme_light: None,
             last_scale_factor: None,
+            allow_msaa,
             msaa_samples: 1,
             msaa_view: None,
             msaa_size: (0, 0),
@@ -399,6 +436,11 @@ impl WindowGpuSurface {
             self.fonts_loaded = true;
         }
         if self.surface.is_none() {
+            // Pre-install a properly retain-counted `CAMetalLayer` (`retainCount == 1`) on `contentView`
+            // BEFORE `wgpu::Instance::create_surface` so `wgpu-hal 22.0.0` takes its zero-leak `is_valid_layer == YES` path.
+            unsafe {
+                crate::macos_window::optimize_nswindow_metal_layer(&self.window);
+            }
             if let Ok(surface) = gpu.instance.create_surface(self.window.clone()) {
                 let caps = surface.get_capabilities(&gpu.adapter);
                 let format = caps
@@ -408,11 +450,12 @@ impl WindowGpuSurface {
                     .find(|f| *f == wgpu::TextureFormat::Bgra8Unorm || *f == wgpu::TextureFormat::Rgba8Unorm)
                     .or_else(|| caps.formats.first().copied())
                     .unwrap_or(self.surface_format);
-                let msaa = if gpu
-                    .adapter
-                    .get_texture_format_features(format)
-                    .flags
-                    .sample_count_supported(4)
+                let msaa = if self.allow_msaa
+                    && gpu
+                        .adapter
+                        .get_texture_format_features(format)
+                        .flags
+                        .sample_count_supported(4)
                 {
                     4
                 } else {
@@ -491,8 +534,9 @@ impl WindowGpuSurface {
         if self.surface.is_none() && self.renderer.is_none() && !self.fonts_loaded {
             return;
         }
-        self.surface = None;
+        let _ = gpu.device.poll(wgpu::Maintain::Wait);
         self.renderer = None;
+        self.surface = None;
         self.egui_ctx = egui::Context::default();
         let viewport_id = self.egui_ctx.viewport_id();
         self.egui_state = egui_winit::State::new(
@@ -2962,5 +3006,29 @@ mod tests {
             auto_rect.height(),
             refresh_rect.height()
         );
+    }
+
+    #[test]
+    fn test_system_and_cjk_fonts_use_zero_copy_borrowed_mmap() {
+        let defs = load_macos_vietnamese_fonts();
+        for key in ["macos_arial", "macos_monaco", "macos_symbols"] {
+            if let Some(fd) = defs.font_data.get(key) {
+                assert!(
+                    matches!(fd.font, std::borrow::Cow::Borrowed(_)),
+                    "Font '{}' must be memory-mapped as Cow::Borrowed (0 KB dirty heap)",
+                    key
+                );
+                assert!(!fd.font.is_empty());
+            }
+        }
+        if std::path::Path::new("/System/Library/Fonts/Supplemental/Arial Unicode.ttf").exists() {
+            let slice = mmap_system_font_static(
+                "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            )
+            .expect("Should mmap Arial Unicode.ttf");
+            let fd = FontData::from_static(slice);
+            assert!(matches!(fd.font, std::borrow::Cow::Borrowed(_)));
+            assert!(fd.font.len() > 10_000_000);
+        }
     }
 }

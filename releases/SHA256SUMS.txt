@@ -6,3 +6,5 @@
 9ff2d40e48fbf30a8836fe67f395b4d68e76613c87810b8963d96fa282b5a037  releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip
 bf3d92fbe4cbcf12813c6425da1da6c12adcf613570a0bbfdfddf51d274e0ec8  releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg
 e5d1f17e553cff379410df9829501dc16462480316c77cbc01a5d4c8270b30bd  releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip
+7b7d1ff9b55dfc031f067c03595394f8e57d038adcba6357c468ffb2a4ddf6bd  releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg
+6acf0ca823cf0e064c8d852a5dc3267649abed8cdd312f55560523ff4504b611  releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip

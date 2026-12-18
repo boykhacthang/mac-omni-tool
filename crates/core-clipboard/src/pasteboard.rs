@@ -3,7 +3,7 @@
 use crate::codec::{fnv1a_hash, now_unix_ms};
 use crate::ffi::*;
 use crate::storage::{
-    images_dir, is_app_excluded_from_clipboard, is_clipboard_enabled, query_clipboard_items,
+    get_clipboard_item_by_id, images_dir, is_app_excluded_from_clipboard, is_clipboard_enabled,
     record_clipboard_entry,
 };
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -333,12 +333,8 @@ pub fn save_png_bytes_to_file(
 
 /// Copy a saved clipboard item back to macOS `generalPasteboard` and optionally simulate `Cmd+V`.
 pub fn activate_clipboard_item(id: i64, simulate_paste: bool) -> Result<(), String> {
-    let item = {
-        let all = query_clipboard_items("", "all", 1000);
-        all.into_iter()
-            .find(|i| i.id == id)
-            .ok_or_else(|| "Không tìm thấy mục clipboard".to_string())?
-    };
+    let item = get_clipboard_item_by_id(id)
+        .ok_or_else(|| "Không tìm thấy mục clipboard".to_string())?;
 
     unsafe {
         let pool = objc_autoreleasePoolPush();

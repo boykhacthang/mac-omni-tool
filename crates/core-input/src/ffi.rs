@@ -108,6 +108,7 @@ extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     pub static kCFRunLoopCommonModes: *const c_void;
+    pub static kCFRunLoopDefaultMode: *const c_void;
     pub fn CFMachPortCreateRunLoopSource(
         allocator: *const c_void,
         port: CFMachPortRef,
@@ -116,6 +117,11 @@ extern "C" {
     pub fn CFRunLoopGetCurrent() -> CFRunLoopRef;
     pub fn CFRunLoopAddSource(rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: *const c_void);
     pub fn CFRunLoopRun();
+    pub fn CFRunLoopRunInMode(
+        mode: *const c_void,
+        seconds: f64,
+        return_after_source_handled: bool,
+    ) -> i32;
     pub fn CFRunLoopStop(rl: CFRunLoopRef);
     pub fn CFRelease(cf: *const c_void);
 }

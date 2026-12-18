@@ -3,7 +3,7 @@
 > 🌐 **Language / Ngôn ngữ**: [🇬🇧 English](README.md) | **[🇻🇳 Tiếng Việt](README.vi.md)**
 
 [![Edition](https://img.shields.io/badge/Phiên_bản-Free_Community-10b981?style=flat-square)](#)
-[![Version](https://img.shields.io/badge/Version-2.5.1-3b82f6?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-2.5.2-3b82f6?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/Giấy_phép-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-Apple_Silicon_(arm64)-000000?style=flat-square&logo=apple)](#)
 [![Built with Rust](https://img.shields.io/badge/Ngôn_ngữ-Rust-dea584?style=flat-square&logo=rust)](#)
@@ -20,12 +20,12 @@ Người dùng chỉ cần tải trực tiếp bộ cài **`.dmg`** hoặc **`.z
 
 | Phiên bản | Trạng thái | 💿 Bộ cài `.dmg` chuẩn macOS | 🗜️ Bản nén `.zip` gọn nhẹ | 📋 Trang Release |
 | :--- | :--- | :--- | :--- | :--- |
-| **v2.5.1** | 🌟 **Mới nhất (Khuyên dùng)** | [**⬇️ Tải `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
-| **v2.5.0** | 📦 **Bản ổn định trước** | [**⬇️ Tải `MacOmniTool-v2.5.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip) | [GitHub Release v2.5.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.0) |
-| **v2.4.0** | 📦 **Bản lưu trữ** | [**⬇️ Tải `MacOmniTool-v2.4.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.4.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.4.0/MacOmniTool-v2.4.0-macOS.zip) | [GitHub Release v2.4.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.4.0) |
+| **v2.5.2** | 🌟 **Mới nhất (Khuyên dùng)** | [**⬇️ Tải `MacOmniTool-v2.5.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip) | [GitHub Release v2.5.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.2) |
+| **v2.5.1** | 📦 **Bản ổn định trước** | [**⬇️ Tải `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
+| **v2.5.0** | 📦 **Bản lưu trữ** | [**⬇️ Tải `MacOmniTool-v2.5.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip) | [GitHub Release v2.5.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.0) |
 
 ### ⚡ Hướng dẫn Cài đặt Nhanh (30 Giây)
-1. Tải file **`MacOmniTool-v2.5.1-Installer.dmg`** ở bảng trên và mở lên.
+1. Tải file **`MacOmniTool-v2.5.2-Installer.dmg`** ở bảng trên và mở lên.
 2. Kéo **`MacOmniTool.app`** thả vào thư mục **`Applications`**.
 3. **Mở khóa lần đầu trên máy Mac mới**: Vì đây là bản cộng đồng miễn phí không thu phí chứng chỉ Apple Developer (\$99/năm), ở lần mở đầu tiên bạn chỉ cần bấm đúp vào file **`Mo-Khoa-App-Tren-May-Moi.command`** có sẵn trong `.dmg` (hoặc chạy lệnh sau trong Terminal):
    ```bash
@@ -124,13 +124,21 @@ Xem chi tiết đầy đủ tại [`CHANGELOG.md`](CHANGELOG.md):
 2. **🇻🇳 Nhận Diện Tiếng Việt Chữ IN HOA**:
    - Chuẩn hóa chữ thường trước khi kiểm tra dấu tiếng Việt ở cả Swift (`omni_swift_detect_lang`) và Rust (`detect_text_language`) để tiêu đề Tiếng Việt viết hoa toàn bộ vẫn được nhận diện chính xác là `vi`.
 
+### ✨ Phiên bản 2.5.2 — Tối Ưu Sâu Bộ Nhớ RAM (~793 MB → ~21–55 MB Khi Chạy Ngầm)
+1. **🎨 Sửa Triệt Để Leak `CAMetalLayer` & `IOSurface`**:
+   - Khởi tạo sẵn `CAMetalLayer` cân bằng retain-count trước khi tạo `wgpu::Surface` và thay bằng `CALayer` rỗng khi ẩn cửa sổ, triệt tiêu ~626 MB `IOSurface` bị rò rỉ (`0 KB` khi chạy ngầm), tắt 4x MSAA ở lớp chụp toàn màn hình (~128 MB peak tiết kiệm thêm) và tái sử dụng các cửa sổ chụp đã park.
+2. **⚡ Xả `@autoreleasepool` & Nạp Font Hệ Thống Zero-Copy Bằng `mmap`**:
+   - Bọc `@autoreleasepool` cho vòng lặp `CGEventTap` (`CFRunLoopRunInMode`), luồng nền và smooth scroll, chống cập nhật KVO trùng lặp trên thanh Menu Bar, đồng thời ánh xạ chỉ-đọc các font hệ thống (`Arial Unicode.ttf`, `PingFang`, `SFNS`) qua `libc::mmap` (`0 KB` dirty heap).
+3. **🧠 Phân Trang SQLite Gọn Cho Clipboard & Tiến Trình Phụ `--ocr-worker` 75s Idle**:
+   - Đẩy `WHERE`/`LIMIT`/`OFFSET` xuống SQLite và không nạp `full_text` khi hiển thị danh sách Clipboard (chỉ tải theo ID khi dán), tái sử dụng `LanguageAvailability` có TTL và tách Vision OCR sang `--ocr-worker` tự thoát sau 75s rảnh để trả ~30.5 MB RAM Neural Engine về cho macOS.
+
 ---
 
 ## 🏗️ Cấu trúc Thư mục Dự án
 
 ```text
 mac-omni-tool/
-├── Cargo.toml                      # Cấu hình Cargo Workspace (v2.5.1, MIT License)
+├── Cargo.toml                      # Cấu hình Cargo Workspace (v2.5.2, MIT License)
 ├── build.rs                        # Tự động quét locales/*.json & weak-link Translation
 ├── locales/                        # Từ điển 1 file JSON/ngôn ngữ (en.json, vi.json, ...)
 ├── LICENSE                         # Giấy phép Mã nguồn mở MIT (Copyright (c) 2026 khacthang)

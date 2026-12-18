@@ -1,9 +1,9 @@
 {
-  "version": "2.5.1",
-  "published_at": "2026-12-15",
-  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip",
-  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg",
-  "sha256_zip": "e5d1f17e553cff379410df9829501dc16462480316c77cbc01a5d4c8270b30bd",
-  "notes_en": "v2.5.1: Automatically skip live region auto-translation when the detected source language already matches the target language (e.g. Vietnamese \u2192 Vietnamese) or no translatable text is found (zero HUD flicker while keeping session OCR cache warm for manual translation), plus improved uppercase Vietnamese language detection.",
-  "notes_vi": "v2.5.1: T\u1ef1 \u0111\u1ed9ng b\u1ecf qua d\u1ecbch v\u00f9ng khi b\u1eadt t\u1ef1 \u0111\u1ed9ng d\u1ecbch sau khi k\u00e9o ch\u1ecdn m\u00e0 ng\u00f4n ng\u1eef ngu\u1ed3n tr\u00f9ng ng\u00f4n ng\u1eef \u0111\u00edch (v\u00ed d\u1ee5 Ti\u1ebfng Vi\u1ec7t \u2192 Ti\u1ebfng Vi\u1ec7t) ho\u1eb7c kh\u00f4ng c\u00f3 v\u0103n b\u1ea3n c\u1ea7n d\u1ecbch (kh\u00f4ng ch\u1edbp HUD, v\u1eabn gi\u1eef cache OCR \u0111\u1ec3 d\u1ecbch th\u1ee7 c\u00f4ng), \u0111\u1ed3ng th\u1eddi c\u1ea3i thi\u1ec7n nh\u1eadn di\u1ec7n ti\u1ebfng Vi\u1ec7t ch\u1eef IN HOA."
+  "version": "2.5.2",
+  "published_at": "2026-12-18",
+  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip",
+  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg",
+  "sha256_zip": "6acf0ca823cf0e064c8d852a5dc3267649abed8cdd312f55560523ff4504b611",
+  "notes_en": "v2.5.2: Major memory footprint optimization (~793 MB down to ~21\u201355 MB idle): fixed CAMetalLayer/IOSurface swapchain leak on wgpu-hal, disabled 4x MSAA on fullscreen screenshot overlays, drained ObjC autorelease pools across CGEventTap/background threads, switched system fonts to zero-copy read-only mmap, paginated Clipboard SQLite without loading full_text, and isolated Vision OCR into a 75s idle-timeout --ocr-worker subprocess.",
+  "notes_vi": "v2.5.2: T\u1ed1i \u01b0u s\u00e2u b\u1ed9 nh\u1edb RAM (gi\u1ea3m ~793 MB xu\u1ed1ng ~21\u201355 MB khi ch\u1ea1y ng\u1ea7m): s\u1eeda tri\u1ec7t \u0111\u1ec3 leak CAMetalLayer/IOSurface tr\u00ean wgpu-hal, t\u1eaft 4x MSAA cho l\u1edbp ch\u1ee5p m\u00e0n h\u00ecnh, x\u1ea3 autoreleasepool cho CGEventTap/ticker, n\u1ea1p font h\u1ec7 th\u1ed1ng zero-copy b\u1eb1ng mmap, ph\u00e2n trang SQLite g\u1ecdn cho Clipboard v\u00e0 t\u00e1ch ti\u1ebfn tr\u00ecnh --ocr-worker t\u1ef1 gi\u1ea3i ph\u00f3ng RAM Neural Engine sau 75 gi\u00e2y r\u1ea3nh."
 }

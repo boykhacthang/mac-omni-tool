@@ -5,9 +5,22 @@ import Translation
 private let cacheLock = NSLock()
 private var cachedAvailability: [String: Int32] = [:]
 private var cachedSessions: [String: AnyObject] = [:]
+private var sharedLangAvailabilityBox: Any? = nil
 private let sessionIdleTtlSec: TimeInterval = 120.0
 private var sessionCacheGen: UInt64 = 0
 private var sessionLastUsedAt: Date = .distantPast
+
+@available(macOS 26.0, *)
+private func sharedLanguageAvailability() -> LanguageAvailability {
+    cacheLock.lock()
+    defer { cacheLock.unlock() }
+    if let existing = sharedLangAvailabilityBox as? LanguageAvailability {
+        return existing
+    }
+    let created = LanguageAvailability()
+    sharedLangAvailabilityBox = created
+    return created
+}
 
 private func scheduleSessionIdleCleanupLocked() {
     sessionLastUsedAt = Date()
@@ -17,6 +30,7 @@ private func scheduleSessionIdleCleanupLocked() {
         cacheLock.lock()
         if sessionCacheGen == expectedGen {
             cachedSessions.removeAll()
+            sharedLangAvailabilityBox = nil
         }
         cacheLock.unlock()
     }
@@ -120,7 +134,7 @@ public func omniSwiftTranslationCapability(_ targetPtr: UnsafePointer<CChar>) ->
     if #available(macOS 26.0, *) {
         let targetRaw = String(cString: targetPtr).trimmingCharacters(in: .whitespacesAndNewlines)
         let target = normalizeIsoLang(targetRaw.isEmpty ? "vi" : targetRaw)
-        let av = LanguageAvailability()
+        let av = sharedLanguageAvailability()
         let lock = NSLock()
         var installedCount: Int32 = 0
         var supportedCount: Int32 = 0
@@ -137,6 +151,14 @@ public func omniSwiftTranslationCapability(_ targetPtr: UnsafePointer<CChar>) ->
                         continue
                     }
                     let key = "\(src)->\(target)"
+                    if let cached = getCachedAvail(key) {
+                        if cached == 2 {
+                            ins += 1
+                        } else if cached == 1 {
+                            sup += 1
+                        }
+                        continue
+                    }
                     let st = await av.status(
                         from: Locale.Language(identifier: src),
                         to: Locale.Language(identifier: target)
@@ -359,7 +381,7 @@ public func omniSwiftTranslateStream(
         let key = "\(sourceCode)->\(targetCode)"
         let srcLang = Locale.Language(identifier: sourceCode)
         let tgtLang = Locale.Language(identifier: targetCode)
-        let av = LanguageAvailability()
+        let av = sharedLanguageAvailability()
         let lock = NSLock()
         let ctxAddr = userCtx.map { UInt(bitPattern: $0) } ?? 0
         let timeoutSec = max(25.0, Double(lines.count) * 1.5 + 10.0)

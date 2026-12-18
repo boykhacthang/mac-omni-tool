@@ -569,29 +569,40 @@ pub unsafe fn hide_floating_overlay_window(window: &Window) {
     window.set_visible(false);
 }
 
-/// Enable Apple Silicon lossless GPU `IOSurface` compression on the window's `CAMetalLayer`,
-/// set `NSViewLayerContentsRedrawPolicyNever` (`0`) so AppKit never clears/overwrites it in `drawRect:`,
-/// and ensure its `frame` and `contentsScale` match `contentView.bounds` and `backingScaleFactor`.
+#[link(name = "QuartzCore", kind = "framework")]
+extern "C" {
+    static kCAGravityTopLeft: *mut c_void;
+}
+
+/// Ensure `contentView.layer` is a properly reference-counted `CAMetalLayer` (`retainCount == 1`, owned by `contentView`)
+/// BEFORE `wgpu::Instance::create_surface` runs, bypassing `wgpu-hal 22.0.0`'s `[CAMetalLayer new]` `+1` retain-count leak,
+/// while enabling Apple Silicon lossless `IOSurface` compression and syncing Retina `contentsScale`.
 pub unsafe fn optimize_nswindow_metal_layer(window: &Window) {
     let pool = objc_autoreleasePoolPush();
     let ns_win = get_ns_window(window);
     if !ns_win.is_null() {
         type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+        type Msg0Void = unsafe extern "C" fn(*mut c_void, *mut c_void);
         type Msg0F64 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> f64;
+        type Msg0Bool = unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool;
         type Msg1F64 = unsafe extern "C" fn(*mut c_void, *mut c_void, f64);
         type MsgRect = unsafe extern "C" fn(*mut c_void, *mut c_void) -> CocoaRect;
         type Msg1Rect = unsafe extern "C" fn(*mut c_void, *mut c_void, CocoaRect);
         type Msg1Isize = unsafe extern "C" fn(*mut c_void, *mut c_void, isize);
         type Msg1Bool = unsafe extern "C" fn(*mut c_void, *mut c_void, bool);
+        type Msg1Ptr = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
         type Msg1BoolRet = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool;
 
         let msg0: Msg0 = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg0_void: Msg0Void = std::mem::transmute(objc_msgSend as *const c_void);
         let msg0_f64: Msg0F64 = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg0_bool: Msg0Bool = std::mem::transmute(objc_msgSend as *const c_void);
         let msg1_f64: Msg1F64 = std::mem::transmute(objc_msgSend as *const c_void);
         let msg_rect: MsgRect = std::mem::transmute(objc_msgSend as *const c_void);
         let msg1_rect: Msg1Rect = std::mem::transmute(objc_msgSend as *const c_void);
         let msg1_isize: Msg1Isize = std::mem::transmute(objc_msgSend as *const c_void);
         let msg1_bool: Msg1Bool = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg1_ptr: Msg1Ptr = std::mem::transmute(objc_msgSend as *const c_void);
         let msg1_bool_ret: Msg1BoolRet = std::mem::transmute(objc_msgSend as *const c_void);
 
         let content_view = msg0(ns_win, sel_registerName(c"contentView".as_ptr()));
@@ -601,29 +612,81 @@ pub unsafe fn optimize_nswindow_metal_layer(window: &Window) {
                 sel_registerName(c"setLayerContentsRedrawPolicy:".as_ptr()),
                 0,
             );
-            let layer = msg0(content_view, sel_registerName(c"layer".as_ptr()));
+            let mut layer = msg0(content_view, sel_registerName(c"layer".as_ptr()));
             let metal_cls = objc_getClass(c"CAMetalLayer".as_ptr());
-            if !layer.is_null()
-                && !metal_cls.is_null()
-                && msg1_bool_ret(
-                    layer,
-                    sel_registerName(c"isKindOfClass:".as_ptr()),
-                    metal_cls,
-                )
-            {
-                let bounds = msg_rect(content_view, sel_registerName(c"bounds".as_ptr()));
-                msg1_rect(layer, sel_registerName(c"setFrame:".as_ptr()), bounds);
-                let scale = msg0_f64(ns_win, sel_registerName(c"backingScaleFactor".as_ptr()));
-                if scale > 0.5 {
-                    msg1_f64(layer, sel_registerName(c"setContentsScale:".as_ptr()), scale);
+            if !metal_cls.is_null() {
+                let is_metal = !layer.is_null()
+                    && msg1_bool_ret(
+                        layer,
+                        sel_registerName(c"isKindOfClass:".as_ptr()),
+                        metal_cls,
+                    );
+                if !is_metal {
+                    let prev_radius = if !layer.is_null() {
+                        msg0_f64(layer, sel_registerName(c"cornerRadius".as_ptr()))
+                    } else {
+                        0.0
+                    };
+                    let prev_masks = if !layer.is_null() {
+                        msg0_bool(layer, sel_registerName(c"masksToBounds".as_ptr()))
+                    } else {
+                        false
+                    };
+                    let alloc_layer = msg0(metal_cls, sel_registerName(c"alloc".as_ptr()));
+                    let new_layer = msg0(alloc_layer, sel_registerName(c"init".as_ptr()));
+                    if !new_layer.is_null() {
+                        if !kCAGravityTopLeft.is_null() {
+                            msg1_ptr(
+                                new_layer,
+                                sel_registerName(c"setContentsGravity:".as_ptr()),
+                                kCAGravityTopLeft,
+                            );
+                        }
+                        if prev_radius > 0.0 {
+                            msg1_f64(
+                                new_layer,
+                                sel_registerName(c"setCornerRadius:".as_ptr()),
+                                prev_radius,
+                            );
+                        }
+                        if prev_masks {
+                            msg1_bool(
+                                new_layer,
+                                sel_registerName(c"setMasksToBounds:".as_ptr()),
+                                true,
+                            );
+                        }
+                        msg1_ptr(
+                            content_view,
+                            sel_registerName(c"setLayer:".as_ptr()),
+                            new_layer,
+                        );
+                        msg1_bool(
+                            content_view,
+                            sel_registerName(c"setWantsLayer:".as_ptr()),
+                            true,
+                        );
+                        // Release our +1 alloc/init ownership so `contentView` is the sole owner (`retainCount == 1`).
+                        msg0_void(new_layer, sel_registerName(c"release".as_ptr()));
+                        layer = new_layer;
+                    }
                 }
-                let sel_comp = sel_registerName(c"setWantsIOSurfaceCompression:".as_ptr());
-                if msg1_bool_ret(
-                    layer,
-                    sel_registerName(c"respondsToSelector:".as_ptr()),
-                    sel_comp,
-                ) {
-                    msg1_bool(layer, sel_comp, true);
+
+                if !layer.is_null() {
+                    let bounds = msg_rect(content_view, sel_registerName(c"bounds".as_ptr()));
+                    msg1_rect(layer, sel_registerName(c"setFrame:".as_ptr()), bounds);
+                    let scale = msg0_f64(ns_win, sel_registerName(c"backingScaleFactor".as_ptr()));
+                    if scale > 0.5 {
+                        msg1_f64(layer, sel_registerName(c"setContentsScale:".as_ptr()), scale);
+                    }
+                    let sel_comp = sel_registerName(c"setWantsIOSurfaceCompression:".as_ptr());
+                    if msg1_bool_ret(
+                        layer,
+                        sel_registerName(c"respondsToSelector:".as_ptr()),
+                        sel_comp,
+                    ) {
+                        msg1_bool(layer, sel_comp, true);
+                    }
                 }
             }
         }
@@ -631,47 +694,76 @@ pub unsafe fn optimize_nswindow_metal_layer(window: &Window) {
     objc_autoreleasePoolPop(pool);
 }
 
-/// Shrink the `CAMetalLayer` drawable size to `1x1` when the window is hidden to the background
-/// so swapchain backbuffers shrink without destroying the layer's `CAImageQueue` (`removeBackBuffers` / `discardContents` / `setContents: nil`).
+/// Detach and deallocate the window's `CAMetalLayer` (replacing it with a lightweight empty `CALayer`
+/// preserving corner mask state) once `wgpu::Surface` has been dropped while hidden, so QuartzCore
+/// immediately destroys the `CAImageQueue` and returns 100% of swapchain `IOSurface` MBs to macOS.
 pub unsafe fn release_nswindow_metal_layer(window: &Window) {
     let pool = objc_autoreleasePoolPush();
     let ns_win = get_ns_window(window);
     if !ns_win.is_null() {
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        struct ObjcSize {
-            width: f64,
-            height: f64,
-        }
         type Msg0 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
-        type Msg1Size = unsafe extern "C" fn(*mut c_void, *mut c_void, ObjcSize);
+        type Msg0Void = unsafe extern "C" fn(*mut c_void, *mut c_void);
+        type Msg0F64 = unsafe extern "C" fn(*mut c_void, *mut c_void) -> f64;
+        type Msg0Bool = unsafe extern "C" fn(*mut c_void, *mut c_void) -> bool;
+        type Msg1F64 = unsafe extern "C" fn(*mut c_void, *mut c_void, f64);
+        type Msg1Bool = unsafe extern "C" fn(*mut c_void, *mut c_void, bool);
+        type Msg1Ptr = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
         type Msg1BoolRet = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool;
 
         let msg0: Msg0 = std::mem::transmute(objc_msgSend as *const c_void);
-        let msg1_size: Msg1Size = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg0_void: Msg0Void = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg0_f64: Msg0F64 = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg0_bool: Msg0Bool = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg1_f64: Msg1F64 = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg1_bool: Msg1Bool = std::mem::transmute(objc_msgSend as *const c_void);
+        let msg1_ptr: Msg1Ptr = std::mem::transmute(objc_msgSend as *const c_void);
         let msg1_bool_ret: Msg1BoolRet = std::mem::transmute(objc_msgSend as *const c_void);
 
         let content_view = msg0(ns_win, sel_registerName(c"contentView".as_ptr()));
         if !content_view.is_null() {
             let layer = msg0(content_view, sel_registerName(c"layer".as_ptr()));
             let metal_cls = objc_getClass(c"CAMetalLayer".as_ptr());
+            let ca_layer_cls = objc_getClass(c"CALayer".as_ptr());
             if !layer.is_null()
                 && !metal_cls.is_null()
+                && !ca_layer_cls.is_null()
                 && msg1_bool_ret(
                     layer,
                     sel_registerName(c"isKindOfClass:".as_ptr()),
                     metal_cls,
                 )
             {
-                msg1_size(
-                    layer,
-                    sel_registerName(c"setDrawableSize:".as_ptr()),
-                    ObjcSize {
-                        width: 1.0,
-                        height: 1.0,
-                    },
-                );
+                let prev_radius = msg0_f64(layer, sel_registerName(c"cornerRadius".as_ptr()));
+                let prev_masks = msg0_bool(layer, sel_registerName(c"masksToBounds".as_ptr()));
+                let empty_alloc = msg0(ca_layer_cls, sel_registerName(c"alloc".as_ptr()));
+                let empty_layer = msg0(empty_alloc, sel_registerName(c"init".as_ptr()));
+                if !empty_layer.is_null() {
+                    if prev_radius > 0.0 {
+                        msg1_f64(
+                            empty_layer,
+                            sel_registerName(c"setCornerRadius:".as_ptr()),
+                            prev_radius,
+                        );
+                    }
+                    if prev_masks {
+                        msg1_bool(
+                            empty_layer,
+                            sel_registerName(c"setMasksToBounds:".as_ptr()),
+                            true,
+                        );
+                    }
+                    msg1_ptr(
+                        content_view,
+                        sel_registerName(c"setLayer:".as_ptr()),
+                        empty_layer,
+                    );
+                    msg0_void(empty_layer, sel_registerName(c"release".as_ptr()));
+                }
             }
+        }
+        let ca_tx_cls = objc_getClass(c"CATransaction".as_ptr());
+        if !ca_tx_cls.is_null() {
+            msg0_void(ca_tx_cls, sel_registerName(c"flush".as_ptr()));
         }
     }
     objc_autoreleasePoolPop(pool);

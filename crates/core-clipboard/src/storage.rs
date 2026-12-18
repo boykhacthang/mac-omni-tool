@@ -330,7 +330,77 @@ pub fn record_clipboard_entry(
     }
 }
 
+fn build_image_data_url(kind: &str, image_path: &str) -> String {
+    if kind == "image" && !image_path.is_empty() {
+        let p = std::path::Path::new(image_path);
+        if let Some(fname) = p.file_name().and_then(|n| n.to_str()) {
+            if p.exists() {
+                format!("omni://localhost/clipboard_img/{}", fname)
+            } else {
+                String::new()
+            }
+        } else if let Ok(bytes) = fs::read(image_path) {
+            format!("data:image/png;base64,{}", base64_encode(&bytes))
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    }
+}
+
+/// Fetch a single clipboard item (including its full `full_text` payload) directly by primary key `id`
+/// without scanning or allocating all 1,000 rows in memory.
+pub fn get_clipboard_item_by_id(id: i64) -> Option<ClipboardItem> {
+    let mut conn_guard = db_conn_mutex().lock().unwrap();
+    unsafe {
+        let db = get_or_open_db(&mut conn_guard)?;
+        let sql = CString::new(
+            "SELECT id, kind, preview_text, full_text, image_path, byte_size, content_hash, source_app, is_pinned, created_at
+             FROM clipboard_items
+             WHERE id = ?1
+             LIMIT 1;",
+        )
+        .ok()?;
+        let mut stmt: *mut Sqlite3Stmt = std::ptr::null_mut();
+        let mut found = None;
+        if sqlite3_prepare_v2(db, sql.as_ptr(), -1, &mut stmt, std::ptr::null_mut()) == SQLITE_OK {
+            sqlite3_bind_int64(stmt, 1, id);
+            if sqlite3_step(stmt) == SQLITE_ROW {
+                let row_id = sqlite3_column_int64(stmt, 0);
+                let kind = col_string(stmt, 1);
+                let preview_text = col_string(stmt, 2);
+                let full_text = col_string(stmt, 3);
+                let image_path = col_string(stmt, 4);
+                let byte_size = sqlite3_column_int64(stmt, 5);
+                let content_hash = col_string(stmt, 6);
+                let source_app = col_string(stmt, 7);
+                let is_pinned = sqlite3_column_int64(stmt, 8) != 0;
+                let created_at = sqlite3_column_int64(stmt, 9);
+                let image_data_url = build_image_data_url(&kind, &image_path);
+                found = Some(ClipboardItem {
+                    id: row_id,
+                    kind,
+                    preview_text,
+                    full_text,
+                    image_path,
+                    image_data_url,
+                    byte_size,
+                    content_hash,
+                    source_app,
+                    is_pinned,
+                    created_at,
+                });
+            }
+            sqlite3_finalize(stmt);
+        }
+        found
+    }
+}
+
 /// Query clipboard items with pagination (50 / 100 / 200 / 500 / 1000 per page).
+/// When `query` is empty (standard 1.2s UI refresh), pushes `WHERE` + `LIMIT ? OFFSET ?` directly into SQLite
+/// and omits `full_text` from memory, eliminating multi-megabyte full-table allocations on every poll.
 pub fn query_clipboard_page(
     query: &str,
     filter_kind: &str,
@@ -347,6 +417,13 @@ pub fn query_clipboard_page(
     let offset = (current_page - 1) * per_page;
     let q_lower = query.trim().to_lowercase();
 
+    let where_clause = match filter_kind {
+        "pinned" => "WHERE is_pinned = 1",
+        "text" => "WHERE kind = 'text'",
+        "image" => "WHERE kind = 'image'",
+        _ => "",
+    };
+
     let mut page_items = Vec::new();
     let mut total_matching = 0usize;
 
@@ -361,39 +438,99 @@ pub fn query_clipboard_page(
             };
         };
 
-        let sql = CString::new(
+        if q_lower.is_empty() {
+            if let Ok(cnt_sql) =
+                CString::new(format!("SELECT COUNT(*) FROM clipboard_items {};", where_clause))
+            {
+                let mut cnt_stmt: *mut Sqlite3Stmt = std::ptr::null_mut();
+                if sqlite3_prepare_v2(db, cnt_sql.as_ptr(), -1, &mut cnt_stmt, std::ptr::null_mut())
+                    == SQLITE_OK
+                {
+                    if sqlite3_step(cnt_stmt) == SQLITE_ROW {
+                        total_matching = sqlite3_column_int64(cnt_stmt, 0).max(0) as usize;
+                    }
+                    sqlite3_finalize(cnt_stmt);
+                }
+            }
+
+            let total_pages = ((total_matching + per_page - 1) / per_page).max(1);
+            let clamped_page = current_page.min(total_pages);
+            let clamped_offset = (clamped_page - 1) * per_page;
+
+            if let Ok(page_sql) = CString::new(format!(
+                "SELECT id, kind, preview_text, image_path, byte_size, content_hash, source_app, is_pinned, created_at
+                 FROM clipboard_items
+                 {}
+                 ORDER BY is_pinned DESC, created_at DESC
+                 LIMIT ?1 OFFSET ?2;",
+                where_clause
+            )) {
+                let mut stmt: *mut Sqlite3Stmt = std::ptr::null_mut();
+                if sqlite3_prepare_v2(db, page_sql.as_ptr(), -1, &mut stmt, std::ptr::null_mut())
+                    == SQLITE_OK
+                {
+                    sqlite3_bind_int64(stmt, 1, per_page as i64);
+                    sqlite3_bind_int64(stmt, 2, clamped_offset as i64);
+                    while sqlite3_step(stmt) == SQLITE_ROW {
+                        let id = sqlite3_column_int64(stmt, 0);
+                        let kind = col_string(stmt, 1);
+                        let preview_text = col_string(stmt, 2);
+                        let image_path = col_string(stmt, 3);
+                        let byte_size = sqlite3_column_int64(stmt, 4);
+                        let content_hash = col_string(stmt, 5);
+                        let source_app = col_string(stmt, 6);
+                        let is_pinned = sqlite3_column_int64(stmt, 7) != 0;
+                        let created_at = sqlite3_column_int64(stmt, 8);
+                        let image_data_url = build_image_data_url(&kind, &image_path);
+
+                        page_items.push(ClipboardItem {
+                            id,
+                            kind,
+                            preview_text,
+                            full_text: String::new(),
+                            image_path,
+                            image_data_url,
+                            byte_size,
+                            content_hash,
+                            source_app,
+                            is_pinned,
+                            created_at,
+                        });
+                    }
+                    sqlite3_finalize(stmt);
+                }
+            }
+
+            return ClipboardPageResult {
+                items: page_items,
+                page: clamped_page,
+                page_size: per_page,
+                total_matching,
+                total_pages,
+            };
+        }
+
+        // Active Unicode case-insensitive search path (checks preview/source first before pulling large `full_text`)
+        let sql = CString::new(format!(
             "SELECT id, kind, preview_text, full_text, image_path, byte_size, content_hash, source_app, is_pinned, created_at
              FROM clipboard_items
+             {}
              ORDER BY is_pinned DESC, created_at DESC
              LIMIT 1000;",
-        )
+            where_clause
+        ))
         .unwrap();
 
         let mut stmt: *mut Sqlite3Stmt = std::ptr::null_mut();
         if sqlite3_prepare_v2(db, sql.as_ptr(), -1, &mut stmt, std::ptr::null_mut()) == SQLITE_OK {
             while sqlite3_step(stmt) == SQLITE_ROW {
-                let id = sqlite3_column_int64(stmt, 0);
-                let kind = col_string(stmt, 1);
                 let preview_text = col_string(stmt, 2);
-                let full_text = col_string(stmt, 3);
-                let image_path = col_string(stmt, 4);
-                let byte_size = sqlite3_column_int64(stmt, 5);
-                let content_hash = col_string(stmt, 6);
                 let source_app = col_string(stmt, 7);
-                let is_pinned = sqlite3_column_int64(stmt, 8) != 0;
-                let created_at = sqlite3_column_int64(stmt, 9);
-
-                match filter_kind {
-                    "pinned" if !is_pinned => continue,
-                    "text" if kind != "text" => continue,
-                    "image" if kind != "image" => continue,
-                    _ => {}
-                }
-
-                if !q_lower.is_empty()
-                    && !full_text.to_lowercase().contains(&q_lower)
-                    && !source_app.to_lowercase().contains(&q_lower)
-                {
+                let byte_size = sqlite3_column_int64(stmt, 5);
+                let matched = preview_text.to_lowercase().contains(&q_lower)
+                    || source_app.to_lowercase().contains(&q_lower)
+                    || (byte_size > 280 && col_string(stmt, 3).to_lowercase().contains(&q_lower));
+                if !matched {
                     continue;
                 }
 
@@ -401,30 +538,19 @@ pub fn query_clipboard_page(
                 total_matching += 1;
 
                 if idx >= offset && page_items.len() < per_page {
-                    // Serve clipboard images via zero-copy `omni://localhost/clipboard_img/<file>` URL
-                    // instead of reading and Base64-encoding megabytes of PNG data into JSON!
-                    let image_data_url = if kind == "image" && !image_path.is_empty() {
-                        let p = std::path::Path::new(&image_path);
-                        if let Some(fname) = p.file_name().and_then(|n| n.to_str()) {
-                            if p.exists() {
-                                format!("omni://localhost/clipboard_img/{}", fname)
-                            } else {
-                                String::new()
-                            }
-                        } else if let Ok(bytes) = fs::read(&image_path) {
-                            format!("data:image/png;base64,{}", base64_encode(&bytes))
-                        } else {
-                            String::new()
-                        }
-                    } else {
-                        String::new()
-                    };
+                    let id = sqlite3_column_int64(stmt, 0);
+                    let kind = col_string(stmt, 1);
+                    let image_path = col_string(stmt, 4);
+                    let content_hash = col_string(stmt, 6);
+                    let is_pinned = sqlite3_column_int64(stmt, 8) != 0;
+                    let created_at = sqlite3_column_int64(stmt, 9);
+                    let image_data_url = build_image_data_url(&kind, &image_path);
 
                     page_items.push(ClipboardItem {
                         id,
                         kind,
                         preview_text,
-                        full_text,
+                        full_text: String::new(),
                         image_path,
                         image_data_url,
                         byte_size,

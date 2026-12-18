@@ -170,8 +170,9 @@ impl OmniGpuApp {
             park_overlay_window_offscreen(&win);
         }
 
-        // Do not allocate Metal surface until screenshot session is actually triggered
-        WindowGpuSurface::new(&self.gpu, win, true, false)
+        // Do not allocate Metal surface until screenshot session is actually triggered;
+        // disable 4x MSAA on fullscreen screenshot overlays to save ~128 MB peak GPU memory.
+        WindowGpuSurface::new(&self.gpu, win, true, false, false)
     }
 
     fn ensure_windows_initialized(&mut self, event_loop: &ActiveEventLoop) {
@@ -204,7 +205,8 @@ impl OmniGpuApp {
             setup_macos_application_menu();
         }
         core_input::register_native_carbon_hotkeys();
-        let main_surf = WindowGpuSurface::new(&self.gpu, main_win.clone(), false, !self.start_minimized);
+        let main_surf =
+            WindowGpuSurface::new(&self.gpu, main_win.clone(), false, true, !self.start_minimized);
         if !self.start_minimized {
             main_win.request_redraw();
         }
@@ -230,7 +232,7 @@ impl OmniGpuApp {
             enable_overlay_accepts_first_mouse(&mini_win);
             hide_floating_overlay_window(&mini_win);
         }
-        self.mini_surface = Some(WindowGpuSurface::new(&self.gpu, mini_win, true, false));
+        self.mini_surface = Some(WindowGpuSurface::new(&self.gpu, mini_win, true, true, false));
 
         // 3. Left-Side Clipboard Drawer (`clip_window`)
         let drawer_h = (cur_disp.height as f64 - 84.0).clamp(520.0, 900.0);
@@ -256,7 +258,7 @@ impl OmniGpuApp {
             enable_overlay_accepts_first_mouse(&clip_win);
             hide_floating_overlay_window(&clip_win);
         }
-        self.clip_surface = Some(WindowGpuSurface::new(&self.gpu, clip_win, true, false));
+        self.clip_surface = Some(WindowGpuSurface::new(&self.gpu, clip_win, true, true, false));
 
         // 4. Alt-Tab Live Preview Overlay (`alttab_window`)
         let alttab_attrs = WindowAttributes::default()
@@ -280,7 +282,7 @@ impl OmniGpuApp {
             set_nswindow_rounded_transparent(&alttab_win, 14.0);
             hide_floating_overlay_window(&alttab_win);
         }
-        self.alttab_surface = Some(WindowGpuSurface::new(&self.gpu, alttab_win, true, false));
+        self.alttab_surface = Some(WindowGpuSurface::new(&self.gpu, alttab_win, true, true, false));
 
         // 5. Pre-create Screenshot Overlay Windows (parked offscreen without Metal swapchain)
         // so the very first Cmd+Shift+4 opens in < 70ms!
@@ -428,7 +430,8 @@ impl OmniGpuApp {
                 surf.suspend_surface(&self.gpu, false);
             }
         }
-        self.screenshot_surfaces.clear();
+        // Keep `screenshot_surfaces` windows parked offscreen (with 0 MB `CAMetalLayer` / `IOSurface`)
+        // for instant reuse on the next screenshot without leaking AppKit window auxiliaries.
         self.screenshot_ui.clear_all();
         if self.all_surfaces_suspended() {
             self.gpu.trim_command_queue();
@@ -1004,50 +1007,56 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                     std::thread::spawn(move || {
                         match core_display::capture_all_displays_rgba8() {
                             Ok(captured_list) => {
-                                let seq = {
+                                let seq_opt = {
                                     let mut sess = screenshot_session().lock().unwrap();
-                                    sess.capturing = false;
-                                    sess.capture_seq += 1;
-                                    let mut found_target = 0usize;
-                                    sess.slots = captured_list
-                                        .into_iter()
-                                        .take(MAX_SCREENSHOT_SLOTS)
-                                        .enumerate()
-                                        .map(|(idx, cap)| {
-                                            let is_target = cap.display.id == target_disp.id;
-                                            if is_target {
-                                                found_target = idx;
-                                            }
-                                            ScreenshotSlotData {
-                                                display_id: cap.display.id,
-                                                display_name: cap.display.name,
-                                                png_bytes: Vec::new(),
-                                                pixel_w: cap.pixel_w,
-                                                pixel_h: cap.pixel_h,
-                                                raw_rgba: cap.rgba,
-                                                x: cap.display.x,
-                                                y: cap.display.y,
-                                                width: cap.display.width,
-                                                height: cap.display.height,
-                                                preselect_fullscreen: is_target,
-                                            }
-                                        })
-                                        .collect();
-                                    let count = sess.slots.len();
-                                    sess.expected_slots = count;
-                                    sess.ready_slots = vec![true; count];
-                                    sess.revealed = false;
-                                    sess.target_slot = found_target;
-                                    sess.active_slot = Some(found_target);
-                                    sess.prev_frontmost_pid = prev_pid;
-                                    sess.capture_seq
+                                    if !sess.capturing {
+                                        None
+                                    } else {
+                                        sess.capturing = false;
+                                        sess.capture_seq += 1;
+                                        let mut found_target = 0usize;
+                                        sess.slots = captured_list
+                                            .into_iter()
+                                            .take(MAX_SCREENSHOT_SLOTS)
+                                            .enumerate()
+                                            .map(|(idx, cap)| {
+                                                let is_target = cap.display.id == target_disp.id;
+                                                if is_target {
+                                                    found_target = idx;
+                                                }
+                                                ScreenshotSlotData {
+                                                    display_id: cap.display.id,
+                                                    display_name: cap.display.name,
+                                                    png_bytes: Vec::new(),
+                                                    pixel_w: cap.pixel_w,
+                                                    pixel_h: cap.pixel_h,
+                                                    raw_rgba: cap.rgba,
+                                                    x: cap.display.x,
+                                                    y: cap.display.y,
+                                                    width: cap.display.width,
+                                                    height: cap.display.height,
+                                                    preselect_fullscreen: is_target,
+                                                }
+                                            })
+                                            .collect();
+                                        let count = sess.slots.len();
+                                        sess.expected_slots = count;
+                                        sess.ready_slots = vec![true; count];
+                                        sess.revealed = false;
+                                        sess.target_slot = found_target;
+                                        sess.active_slot = Some(found_target);
+                                        sess.prev_frontmost_pid = prev_pid;
+                                        Some(sess.capture_seq)
+                                    }
                                 };
-                                let _ =
-                                    bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
-                                        seq,
-                                        fullscreen_picker_mode: true,
-                                        start_in_eyedropper: false,
-                                    });
+                                if let Some(seq) = seq_opt {
+                                    let _ =
+                                        bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
+                                            seq,
+                                            fullscreen_picker_mode: true,
+                                            start_in_eyedropper: false,
+                                        });
+                                }
                             }
                             Err(_) => {
                                 {
@@ -1087,48 +1096,54 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                 std::thread::spawn(move || {
                     match core_display::capture_all_displays_rgba8() {
                         Ok(captured_list) => {
-                            let seq = {
+                            let seq_opt = {
                                 let mut sess = screenshot_session().lock().unwrap();
-                                sess.capturing = false;
-                                sess.capture_seq += 1;
-                                let mut found_target = 0usize;
-                                sess.slots = captured_list
-                                    .into_iter()
-                                    .take(MAX_SCREENSHOT_SLOTS)
-                                    .enumerate()
-                                    .map(|(idx, cap)| {
-                                        if cap.display.id == mouse_disp.id {
-                                            found_target = idx;
-                                        }
-                                        ScreenshotSlotData {
-                                            display_id: cap.display.id,
-                                            display_name: cap.display.name,
-                                            png_bytes: Vec::new(),
-                                            pixel_w: cap.pixel_w,
-                                            pixel_h: cap.pixel_h,
-                                            raw_rgba: cap.rgba,
-                                            x: cap.display.x,
-                                            y: cap.display.y,
-                                            width: cap.display.width,
-                                            height: cap.display.height,
-                                            preselect_fullscreen: false,
-                                        }
-                                    })
-                                    .collect();
-                                let count = sess.slots.len();
-                                sess.expected_slots = count;
-                                sess.ready_slots = vec![true; count];
-                                sess.revealed = false;
-                                sess.target_slot = found_target;
-                                sess.active_slot = Some(found_target);
-                                sess.prev_frontmost_pid = prev_pid;
-                                sess.capture_seq
+                                if !sess.capturing {
+                                    None
+                                } else {
+                                    sess.capturing = false;
+                                    sess.capture_seq += 1;
+                                    let mut found_target = 0usize;
+                                    sess.slots = captured_list
+                                        .into_iter()
+                                        .take(MAX_SCREENSHOT_SLOTS)
+                                        .enumerate()
+                                        .map(|(idx, cap)| {
+                                            if cap.display.id == mouse_disp.id {
+                                                found_target = idx;
+                                            }
+                                            ScreenshotSlotData {
+                                                display_id: cap.display.id,
+                                                display_name: cap.display.name,
+                                                png_bytes: Vec::new(),
+                                                pixel_w: cap.pixel_w,
+                                                pixel_h: cap.pixel_h,
+                                                raw_rgba: cap.rgba,
+                                                x: cap.display.x,
+                                                y: cap.display.y,
+                                                width: cap.display.width,
+                                                height: cap.display.height,
+                                                preselect_fullscreen: false,
+                                            }
+                                        })
+                                        .collect();
+                                    let count = sess.slots.len();
+                                    sess.expected_slots = count;
+                                    sess.ready_slots = vec![true; count];
+                                    sess.revealed = false;
+                                    sess.target_slot = found_target;
+                                    sess.active_slot = Some(found_target);
+                                    sess.prev_frontmost_pid = prev_pid;
+                                    Some(sess.capture_seq)
+                                }
                             };
-                            let _ = bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
-                                seq,
-                                fullscreen_picker_mode: false,
-                                start_in_eyedropper: false,
-                            });
+                            if let Some(seq) = seq_opt {
+                                let _ = bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
+                                    seq,
+                                    fullscreen_picker_mode: false,
+                                    start_in_eyedropper: false,
+                                });
+                            }
                         }
                         Err(_) => {
                             {
@@ -1159,49 +1174,55 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                 std::thread::spawn(move || {
                     match core_display::capture_all_displays_rgba8() {
                         Ok(captured_list) => {
-                            let seq = {
+                            let seq_opt = {
                                 let mut sess = screenshot_session().lock().unwrap();
-                                sess.capturing = false;
-                                sess.capture_seq += 1;
-                                let mut found_target = 0usize;
-                                sess.slots = captured_list
-                                    .into_iter()
-                                    .take(MAX_SCREENSHOT_SLOTS)
-                                    .enumerate()
-                                    .map(|(idx, cap)| {
-                                        if cap.display.id == mouse_disp.id {
-                                            found_target = idx;
-                                        }
-                                        ScreenshotSlotData {
-                                            display_id: cap.display.id,
-                                            display_name: cap.display.name,
-                                            png_bytes: Vec::new(),
-                                            pixel_w: cap.pixel_w,
-                                            pixel_h: cap.pixel_h,
-                                            raw_rgba: cap.rgba,
-                                            x: cap.display.x,
-                                            y: cap.display.y,
-                                            width: cap.display.width,
-                                            height: cap.display.height,
-                                            preselect_fullscreen: false,
-                                        }
-                                    })
-                                    .collect();
-                                let count = sess.slots.len();
-                                sess.expected_slots = count;
-                                sess.ready_slots = vec![true; count];
-                                sess.revealed = false;
-                                sess.target_slot = found_target;
-                                sess.active_slot = Some(found_target);
-                                sess.prev_frontmost_pid = prev_pid;
-                                sess.start_in_eyedropper = true;
-                                sess.capture_seq
+                                if !sess.capturing {
+                                    None
+                                } else {
+                                    sess.capturing = false;
+                                    sess.capture_seq += 1;
+                                    let mut found_target = 0usize;
+                                    sess.slots = captured_list
+                                        .into_iter()
+                                        .take(MAX_SCREENSHOT_SLOTS)
+                                        .enumerate()
+                                        .map(|(idx, cap)| {
+                                            if cap.display.id == mouse_disp.id {
+                                                found_target = idx;
+                                            }
+                                            ScreenshotSlotData {
+                                                display_id: cap.display.id,
+                                                display_name: cap.display.name,
+                                                png_bytes: Vec::new(),
+                                                pixel_w: cap.pixel_w,
+                                                pixel_h: cap.pixel_h,
+                                                raw_rgba: cap.rgba,
+                                                x: cap.display.x,
+                                                y: cap.display.y,
+                                                width: cap.display.width,
+                                                height: cap.display.height,
+                                                preselect_fullscreen: false,
+                                            }
+                                        })
+                                        .collect();
+                                    let count = sess.slots.len();
+                                    sess.expected_slots = count;
+                                    sess.ready_slots = vec![true; count];
+                                    sess.revealed = false;
+                                    sess.target_slot = found_target;
+                                    sess.active_slot = Some(found_target);
+                                    sess.prev_frontmost_pid = prev_pid;
+                                    sess.start_in_eyedropper = true;
+                                    Some(sess.capture_seq)
+                                }
                             };
-                            let _ = bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
-                                seq,
-                                fullscreen_picker_mode: false,
-                                start_in_eyedropper: true,
-                            });
+                            if let Some(seq) = seq_opt {
+                                let _ = bg_proxy.send_event(AppUserEvent::PresentScreenshotSession {
+                                    seq,
+                                    fullscreen_picker_mode: false,
+                                    start_in_eyedropper: true,
+                                });
+                            }
                         }
                         Err(_) => {
                             {
@@ -1255,7 +1276,14 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
                     (std::mem::take(&mut sess.slots), sess.target_slot)
                 };
 
-                while self.screenshot_surfaces.len() < slot_data.len().min(MAX_SCREENSHOT_SLOTS) {
+                let needed_slots = slot_data.len().min(MAX_SCREENSHOT_SLOTS);
+                for surf in self.screenshot_surfaces.iter_mut().skip(needed_slots) {
+                    unsafe {
+                        park_overlay_window_offscreen(&surf.window);
+                    }
+                    surf.suspend_surface(&self.gpu, false);
+                }
+                while self.screenshot_surfaces.len() < needed_slots {
                     let next_slot = self.screenshot_surfaces.len();
                     let s = &slot_data[next_slot];
                     let surf = self.create_screenshot_slot_surface(
@@ -1766,6 +1794,10 @@ impl ApplicationHandler<AppUserEvent> for OmniGpuApp {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--ocr-worker") {
+        core_display::run_ocr_worker_stdio_loop();
+    }
+
     let start_minimized = std::env::args().any(|a| a == "--minimized");
 
     // 0. Enforce single instance & disable macOS reboot window restoration
@@ -1820,36 +1852,51 @@ fn main() {
     let menubar_ticker_proxy = proxy.clone();
     std::thread::Builder::new()
         .name("menubar-status-ticker".to_string())
-        .spawn(move || loop {
-            let cfg = core_input::get_input_config();
-            let interval_secs = cfg.menubar_refresh_interval_sec.clamp(1, 30) as u64;
-            let ka_active = core_display::get_keep_awake_status().active;
-            if cfg.menubar_enabled
-                && cfg.menubar_display_mode != "hidden"
-                && (crate::menubar::menubar_mode_needs_live_stats(&cfg) || ka_active)
-            {
-                let stats = if crate::menubar::menubar_mode_needs_live_stats(&cfg) {
-                    core_monitor::get_menubar_stats()
-                } else {
-                    core_monitor::MenuBarQuickStats {
-                        cpu_usage_percent: 0.0,
-                        memory_usage_percent: 0.0,
-                        used_memory_bytes: 0,
-                        total_memory_bytes: 16 * 1024 * 1024 * 1024,
-                        cpu_temp_c: 45.0,
-                        gpu_temp_c: 42.0,
-                        net_rx_bytes_per_sec: 0,
-                        net_tx_bytes_per_sec: 0,
+        .spawn(move || {
+            let mut last_sent_title = String::new();
+            loop {
+                let interval_secs = unsafe {
+                    let pool = crate::macos_window::objc_autoreleasePoolPush();
+                    let cfg = core_input::get_input_config();
+                    let secs = cfg.menubar_refresh_interval_sec.clamp(1, 30) as u64;
+                    let ka_active = core_display::get_keep_awake_status().active;
+                    if cfg.menubar_enabled
+                        && cfg.menubar_display_mode != "hidden"
+                        && (crate::menubar::menubar_mode_needs_live_stats(&cfg) || ka_active)
+                    {
+                        let stats = if crate::menubar::menubar_mode_needs_live_stats(&cfg) {
+                            core_monitor::get_menubar_stats()
+                        } else {
+                            core_monitor::MenuBarQuickStats {
+                                cpu_usage_percent: 0.0,
+                                memory_usage_percent: 0.0,
+                                used_memory_bytes: 0,
+                                total_memory_bytes: 16 * 1024 * 1024 * 1024,
+                                cpu_temp_c: 45.0,
+                                gpu_temp_c: 42.0,
+                                net_rx_bytes_per_sec: 0,
+                                net_tx_bytes_per_sec: 0,
+                            }
+                        };
+                        let title = crate::menubar::format_menubar_title_with_keep_awake(
+                            &cfg,
+                            &stats,
+                            ka_active,
+                        );
+                        if title != last_sent_title {
+                            last_sent_title = title.clone();
+                            let _ = menubar_ticker_proxy
+                                .send_event(AppUserEvent::UpdateMenuBarTitle(title));
+                        }
+                    } else {
+                        last_sent_title.clear();
                     }
+                    crate::macos_window::objc_autoreleasePoolPop(pool);
+                    secs
                 };
-                let title = crate::menubar::format_menubar_title_with_keep_awake(
-                    &cfg,
-                    &stats,
-                    ka_active,
-                );
-                let _ = menubar_ticker_proxy.send_event(AppUserEvent::UpdateMenuBarTitle(title));
+                core_display::reap_idle_ocr_worker();
+                std::thread::sleep(std::time::Duration::from_secs(interval_secs));
             }
-            std::thread::sleep(std::time::Duration::from_secs(interval_secs));
         })
         .expect("Failed to spawn menubar status ticker thread");
 
