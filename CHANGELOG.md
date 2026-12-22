@@ -2,6 +2,22 @@
 
 All notable changes to **Mac Omni Tool** (Apple Silicon `arm64`) are documented in this file.
 
+## [2.5.3] - 2026-12-22
+
+### Fixed & Improved
+- **macOS 26 Offline Translation Regional Variant Resolution (`core-display`, `translate_bridge.swift`, `translate.rs`)**:
+  - Resolved concrete `Locale.Language` pairs directly from `LanguageAvailability().supportedLanguages` instead of bare regionless codes (`"en"` silently expanding to `en-Latn-US` only), automatically matching installed regional packs (`en-US`, `en-GB`, `en-AU`, `en-CA`, `en-SG`, `en-IN`, `en-IE`, `en-NZ`, `en-ZA`, `zh-Hant-TW`, `zh-Hant-HK`, `vi-Latn-VN`, etc., prioritizing the user's current `Locale.current.language`).
+  - Added `TranslationSession.isReady` probing, typed `TranslationError` classification (`notInstalled`, `unsupportedLanguagePairing`, `unsupportedSourceLanguage`, `unsupportedTargetLanguage`), and automatic cache eviction + regional candidate retry before reporting a missing pack, plus `stderr` diagnostics on failure.
+  - Normalized underscore locale codes (e.g., `en_GB`, `vi_VN`, `zh_Hant_HK`) in both Swift (`normalizeIsoLang`) and Rust (`normalize_lang_code`).
+- **Eliminated Permanent Negative Availability Caching (`translate_bridge.swift`, `translate.rs`, `dashboard.rs`)**:
+  - Replaced permanent negative `cachedAvailability` entries and the retained `sharedLangAvailabilityBox` singleton with a positive-only, idle-TTL-evicted `cachedResolvedPairs` cache and fresh `LanguageAvailability()` queries for uncached and capability checks.
+  - Added `clear_translation_cache()` (`omni_swift_clear_translation_cache`) and wired it into `open_macos_translation_language_settings()` and `Dashboard::invalidate_translation_capability_cache()` so newly downloaded macOS language packs and Settings `🔄` refreshes take effect immediately without restarting the app.
+- **Accurate Installed Language Pack Status in Settings (`translate_bridge.swift`, `translate.rs`, `tab_settings.rs`)**:
+  - Stopped counting ICU `zh-Hans ↔ zh-Hant` script conversion as an installed Apple Translation pack in capability checks.
+  - Added `omni_swift_translation_capability_detail` and `TranslationCapabilityStatus.installed_sources` so Settings displays the actual installed source pairs (e.g., `macOS 26 • Offline (EN, JA, ZH-S, ZH-T, KO → VI)`) and surfaces the **Open Language Settings** button whenever the primary source pack (`EN` or `VI`) is missing.
+
+---
+
 ## [2.5.2] - 2026-12-18
 
 ### Performance & Memory Optimization

@@ -3,7 +3,7 @@
 > 🌐 **Language / Ngôn ngữ**: [🇬🇧 English](README.md) | **[🇻🇳 Tiếng Việt](README.vi.md)**
 
 [![Edition](https://img.shields.io/badge/Phiên_bản-Free_Community-10b981?style=flat-square)](#)
-[![Version](https://img.shields.io/badge/Version-2.5.2-3b82f6?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-2.5.3-3b82f6?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/Giấy_phép-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-Apple_Silicon_(arm64)-000000?style=flat-square&logo=apple)](#)
 [![Built with Rust](https://img.shields.io/badge/Ngôn_ngữ-Rust-dea584?style=flat-square&logo=rust)](#)
@@ -20,12 +20,12 @@ Người dùng chỉ cần tải trực tiếp bộ cài **`.dmg`** hoặc **`.z
 
 | Phiên bản | Trạng thái | 💿 Bộ cài `.dmg` chuẩn macOS | 🗜️ Bản nén `.zip` gọn nhẹ | 📋 Trang Release |
 | :--- | :--- | :--- | :--- | :--- |
-| **v2.5.2** | 🌟 **Mới nhất (Khuyên dùng)** | [**⬇️ Tải `MacOmniTool-v2.5.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip) | [GitHub Release v2.5.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.2) |
-| **v2.5.1** | 📦 **Bản ổn định trước** | [**⬇️ Tải `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
-| **v2.5.0** | 📦 **Bản lưu trữ** | [**⬇️ Tải `MacOmniTool-v2.5.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip) | [GitHub Release v2.5.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.0) |
+| **v2.5.3** | 🌟 **Mới nhất (Khuyên dùng)** | [**⬇️ Tải `MacOmniTool-v2.5.3-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.3-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-macOS.zip) | [GitHub Release v2.5.3](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.3) |
+| **v2.5.2** | 📦 **Bản ổn định trước** | [**⬇️ Tải `MacOmniTool-v2.5.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip) | [GitHub Release v2.5.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.2) |
+| **v2.5.1** | 📦 **Bản lưu trữ** | [**⬇️ Tải `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Tải `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
 
 ### ⚡ Hướng dẫn Cài đặt Nhanh (30 Giây)
-1. Tải file **`MacOmniTool-v2.5.2-Installer.dmg`** ở bảng trên và mở lên.
+1. Tải file **`MacOmniTool-v2.5.3-Installer.dmg`** ở bảng trên và mở lên.
 2. Kéo **`MacOmniTool.app`** thả vào thư mục **`Applications`**.
 3. **Mở khóa lần đầu trên máy Mac mới**: Vì đây là bản cộng đồng miễn phí không thu phí chứng chỉ Apple Developer (\$99/năm), ở lần mở đầu tiên bạn chỉ cần bấm đúp vào file **`Mo-Khoa-App-Tren-May-Moi.command`** có sẵn trong `.dmg` (hoặc chạy lệnh sau trong Terminal):
    ```bash
@@ -132,13 +132,21 @@ Xem chi tiết đầy đủ tại [`CHANGELOG.md`](CHANGELOG.md):
 3. **🧠 Phân Trang SQLite Gọn Cho Clipboard & Tiến Trình Phụ `--ocr-worker` 75s Idle**:
    - Đẩy `WHERE`/`LIMIT`/`OFFSET` xuống SQLite và không nạp `full_text` khi hiển thị danh sách Clipboard (chỉ tải theo ID khi dán), tái sử dụng `LanguageAvailability` có TTL và tách Vision OCR sang `--ocr-worker` tự thoát sau 75s rảnh để trả ~30.5 MB RAM Neural Engine về cho macOS.
 
+### ✨ Phiên bản 2.5.3 — Sửa Lỗi Dịch Offline EN → VI Trên macOS 26 (Biến Thể Vùng, Cache & Trạng Thái Gói Ngôn Ngữ)
+1. **🌍 Khớp Biến Thể Vùng & Thử Lại Tự Động (`translate_bridge.swift`, `translate.rs`)**:
+   - Lấy trực tiếp `Locale.Language` cụ thể từ `LanguageAvailability().supportedLanguages` (`en-US`, `en-GB`, `en-AU`, `en-CA`, `en-SG`, `zh-Hant-TW`, `zh-Hant-HK`…, ưu tiên `Locale.current.language`), chuẩn hóa mã dấu gạch dưới (`en_GB`, `vi_VN`), thêm probe `TranslationSession.isReady`, phân loại lỗi `TranslationError` rõ ràng và thử lại biến thể vùng kèm log `stderr`.
+2. **♻️ Bỏ Cache Âm Tính Vĩnh Viễn & Xóa Cache Tức Thì (`translate_bridge.swift`, `dashboard.rs`)**:
+   - Loại bỏ cache âm tính vĩnh viễn và singleton `LanguageAvailability` cũ; thêm `clear_translation_cache()` gắn vào nút Làm mới `🔄` và **Mở Cài đặt Ngôn ngữ** để nhận gói ngôn ngữ mới tải ngay mà không cần khởi động lại app.
+3. **📊 Hiển Thị Chính Xác Gói Nguồn Đã Cài (`tab_settings.rs`)**:
+   - Không còn đếm chuyển đổi ICU `zh-Hans ↔ zh-Hant` thành gói Apple đã cài; hiển thị rõ các gói nguồn thực tế (ví dụ `EN, JA, ZH-S, ZH-T, KO → VI`) và hiện nút **Mở Cài đặt Ngôn ngữ** nếu thiếu gói nguồn chính (`EN` hoặc `VI`).
+
 ---
 
 ## 🏗️ Cấu trúc Thư mục Dự án
 
 ```text
 mac-omni-tool/
-├── Cargo.toml                      # Cấu hình Cargo Workspace (v2.5.2, MIT License)
+├── Cargo.toml                      # Cấu hình Cargo Workspace (v2.5.3, MIT License)
 ├── build.rs                        # Tự động quét locales/*.json & weak-link Translation
 ├── locales/                        # Từ điển 1 file JSON/ngôn ngữ (en.json, vi.json, ...)
 ├── LICENSE                         # Giấy phép Mã nguồn mở MIT (Copyright (c) 2026 khacthang)

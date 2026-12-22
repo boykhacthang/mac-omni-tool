@@ -1,9 +1,9 @@
 {
-  "version": "2.5.2",
-  "published_at": "2026-12-18",
-  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip",
-  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg",
-  "sha256_zip": "6acf0ca823cf0e064c8d852a5dc3267649abed8cdd312f55560523ff4504b611",
-  "notes_en": "v2.5.2: Major memory footprint optimization (~793 MB down to ~21\u201355 MB idle): fixed CAMetalLayer/IOSurface swapchain leak on wgpu-hal, disabled 4x MSAA on fullscreen screenshot overlays, drained ObjC autorelease pools across CGEventTap/background threads, switched system fonts to zero-copy read-only mmap, paginated Clipboard SQLite without loading full_text, and isolated Vision OCR into a 75s idle-timeout --ocr-worker subprocess.",
-  "notes_vi": "v2.5.2: T\u1ed1i \u01b0u s\u00e2u b\u1ed9 nh\u1edb RAM (gi\u1ea3m ~793 MB xu\u1ed1ng ~21\u201355 MB khi ch\u1ea1y ng\u1ea7m): s\u1eeda tri\u1ec7t \u0111\u1ec3 leak CAMetalLayer/IOSurface tr\u00ean wgpu-hal, t\u1eaft 4x MSAA cho l\u1edbp ch\u1ee5p m\u00e0n h\u00ecnh, x\u1ea3 autoreleasepool cho CGEventTap/ticker, n\u1ea1p font h\u1ec7 th\u1ed1ng zero-copy b\u1eb1ng mmap, ph\u00e2n trang SQLite g\u1ecdn cho Clipboard v\u00e0 t\u00e1ch ti\u1ebfn tr\u00ecnh --ocr-worker t\u1ef1 gi\u1ea3i ph\u00f3ng RAM Neural Engine sau 75 gi\u00e2y r\u1ea3nh."
+  "version": "2.5.3",
+  "published_at": "2026-12-22",
+  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-macOS.zip",
+  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-Installer.dmg",
+  "sha256_zip": "19f1dbf39e0b14f9537c8e55c237327ef719ea1e6a7f4fa5c0bb22c9e2a8405b",
+  "notes_en": "v2.5.3: Fixed macOS 26 EN -> VI offline translation falsely reporting missing language packs: resolves concrete regional Locale.Language variants from LanguageAvailability.supportedLanguages (en-US/en-GB/en-AU/zh-Hant-HK...), eliminates permanent negative availability caching with explicit Swift cache invalidation on Refresh/Language Settings, adds TranslationSession.isReady probing and regional retry fallback, and displays installed source language packs accurately in Settings.",
+  "notes_vi": "v2.5.3: S\u1eeda tri\u1ec7t \u0111\u1ec3 l\u1ed7i d\u1ecbch offline EN \u2192 VI tr\u00ean macOS 26 (b\u00e1o ch\u01b0a t\u1ea3i g\u00f3i ng\u00f4n ng\u1eef d\u00f9 \u0111\u00e3 c\u00e0i): t\u1ef1 kh\u1edbp bi\u1ebfn th\u1ec3 v\u00f9ng t\u1eeb LanguageAvailability.supportedLanguages (en-US/en-GB/en-AU/zh-Hant-HK\u2026), b\u1ecf cache \u00e2m t\u00ednh v\u0129nh vi\u1ec5n v\u00e0 th\u00eam x\u00f3a cache Swift khi b\u1ea5m L\u00e0m m\u1edbi/M\u1edf C\u00e0i \u0111\u1eb7t Ng\u00f4n ng\u1eef, th\u00eam probe TranslationSession.isReady + th\u1eed l\u1ea1i bi\u1ebfn th\u1ec3 v\u00f9ng, v\u00e0 hi\u1ec3n th\u1ecb r\u00f5 danh s\u00e1ch g\u00f3i ngu\u1ed3n \u0111\u00e3 c\u00e0i trong C\u00e0i \u0111\u1eb7t."
 }

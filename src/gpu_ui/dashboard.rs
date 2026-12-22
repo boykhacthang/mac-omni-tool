@@ -326,6 +326,7 @@ impl DashboardState {
     }
 
     pub fn invalidate_translation_capability_cache(&self) {
+        core_display::clear_translation_cache();
         *self.translation_capability_cache.lock().unwrap() = None;
     }
 

@@ -1,5 +1,6 @@
 use core_display::{
-    get_translation_capability, translate_blocks_chunked, OcrTextBlock, TranslationCapabilityKind,
+    clear_translation_cache, get_translation_capability, translate_blocks_chunked, OcrTextBlock,
+    TranslationCapabilityKind,
 };
 
 fn block(text: &str, y: f32) -> OcrTextBlock {
@@ -27,6 +28,15 @@ fn main() {
         );
         return;
     }
+    println!(
+        "[live_translate_e2e] capability={:?} macOS={} target={} installed_sources={:?}",
+        cap.kind, cap.macos_major, cap.target_lang, cap.installed_sources
+    );
+    assert!(
+        cap.installed_sources.iter().any(|s| s == "en"),
+        "expected 'en' in installed_sources for target 'vi', got {:?}",
+        cap.installed_sources
+    );
 
     // Exercise 6 lines across 2 sequential chunks (4 + 2) to verify warm session reuse and callbacks.
     let en_blocks = vec![
@@ -226,6 +236,25 @@ fn main() {
     println!(
         "[live_translate_e2e] ZH-Hant->ZH-Hans: {:?} -> {:?}",
         hant_to_hans.blocks[0].original, hant_to_hans.blocks[0].translated
+    );
+
+    // Clearing Swift translation cache should cleanly re-resolve and translate EN->VI
+    clear_translation_cache();
+    let en_after_clear = translate_blocks_chunked(
+        vec![block("Open Settings", 0.1)],
+        "vi",
+        false,
+        4,
+        || false,
+        |_, _, _| {},
+    )
+    .expect("EN->VI after clear_translation_cache must succeed");
+    assert_eq!(en_after_clear.source_lang, "en");
+    assert_eq!(en_after_clear.target_lang, "vi");
+    assert!(!en_after_clear.blocks[0].translated.trim().is_empty());
+    println!(
+        "[live_translate_e2e] EN->VI after cache clear: {:?} -> {:?}",
+        en_after_clear.blocks[0].original, en_after_clear.blocks[0].translated
     );
 
     println!("[live_translate_e2e] PASSED");

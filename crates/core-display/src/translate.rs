@@ -27,6 +27,8 @@ pub struct TranslationCapabilityStatus {
     pub kind: TranslationCapabilityKind,
     pub macos_major: i32,
     pub target_lang: String,
+    #[serde(default)]
+    pub installed_sources: Vec<String>,
     pub addon_model_installed: bool,
     pub addon_cli_available: bool,
     pub addon_dir: String,
@@ -90,6 +92,8 @@ mod bridge {
         pub fn omni_swift_free_str(ptr: *mut c_char);
         pub fn omni_swift_macos_major_version() -> i32;
         pub fn omni_swift_translation_capability(target_ptr: *const c_char) -> i32;
+        pub fn omni_swift_translation_capability_detail(target_ptr: *const c_char) -> *mut c_char;
+        pub fn omni_swift_clear_translation_cache();
         pub fn omni_swift_detect_lang(text_ptr: *const c_char) -> *mut c_char;
         pub fn omni_swift_translate_stream(
             source_ptr: *const c_char,
@@ -140,8 +144,23 @@ pub fn language_display_name(code: &str) -> &'static str {
     }
 }
 
+#[derive(Deserialize)]
+struct SwiftCapabilityResp {
+    code: i32,
+    #[serde(default)]
+    installed_sources: Vec<String>,
+}
+
+/// Clear Swift-side cached resolved language pairs and `TranslationSession` instances.
+pub fn clear_translation_cache() {
+    #[cfg(has_apple_translation_bridge)]
+    unsafe {
+        bridge::omni_swift_clear_translation_cache();
+    }
+}
+
 pub fn normalize_lang_code(code: &str) -> String {
-    let low = code.trim().to_ascii_lowercase();
+    let low = code.trim().replace('_', "-").to_ascii_lowercase();
     if low.starts_with("vi") {
         "vi".to_string()
     } else if low.starts_with("ja") {
@@ -244,14 +263,24 @@ pub fn get_translation_capability(target_lang: &str) -> TranslationCapabilitySta
     let addon_cli_available = find_llama_cli().is_some();
 
     #[cfg(has_apple_translation_bridge)]
-    let (macos_major, raw_cap) = unsafe {
+    let (macos_major, raw_cap, installed_sources) = unsafe {
         let major = bridge::omni_swift_macos_major_version();
         let c_tgt = CString::new(target.as_str()).unwrap_or_else(|_| CString::new("vi").unwrap());
-        let cap = bridge::omni_swift_translation_capability(c_tgt.as_ptr());
-        (major, cap)
+        let detail_opt = take_swift_string(bridge::omni_swift_translation_capability_detail(
+            c_tgt.as_ptr(),
+        ));
+        if let Some(parsed) = detail_opt
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<SwiftCapabilityResp>(raw).ok())
+        {
+            (major, parsed.code, parsed.installed_sources)
+        } else {
+            let cap = bridge::omni_swift_translation_capability(c_tgt.as_ptr());
+            (major, cap, Vec::new())
+        }
     };
     #[cfg(not(has_apple_translation_bridge))]
-    let (macos_major, raw_cap) = (0i32, 0i32);
+    let (macos_major, raw_cap, installed_sources) = (0i32, 0i32, Vec::new());
 
     let kind = match raw_cap {
         2 => TranslationCapabilityKind::ReadyOffline,
@@ -269,6 +298,7 @@ pub fn get_translation_capability(target_lang: &str) -> TranslationCapabilitySta
         kind,
         macos_major,
         target_lang: target,
+        installed_sources,
         addon_model_installed,
         addon_cli_available,
         addon_dir: addon_dir_path.to_string_lossy().into_owned(),
@@ -277,6 +307,7 @@ pub fn get_translation_capability(target_lang: &str) -> TranslationCapabilitySta
 
 /// Open macOS System Settings -> General -> Language & Region (where Translation Languages live).
 pub fn open_macos_translation_language_settings() {
+    clear_translation_cache();
     let _ = Command::new("open")
         .arg("x-apple.systempreferences:com.apple.Localization-Settings.extension")
         .spawn();

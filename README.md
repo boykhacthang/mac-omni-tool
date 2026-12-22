@@ -3,7 +3,7 @@
 > 🌐 **Language / Ngôn ngữ**: **[🇬🇧 English](README.md)** | [🇻🇳 Tiếng Việt](README.vi.md)
 
 [![Edition](https://img.shields.io/badge/Edition-Free_Community-10b981?style=flat-square)](#)
-[![Version](https://img.shields.io/badge/Version-2.5.2-3b82f6?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-2.5.3-3b82f6?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-Apple_Silicon_(arm64)-000000?style=flat-square&logo=apple)](#)
 [![Built with Rust](https://img.shields.io/badge/Built_with-Rust-dea584?style=flat-square&logo=rust)](#)
@@ -20,12 +20,12 @@ You can download the pre-built **`.dmg` Installer** or **`.zip` App Bundle** dir
 
 | Version | Status | 💿 macOS `.dmg` Installer | 🗜️ macOS `.zip` Portable | 📋 Release Page |
 | :--- | :--- | :--- | :--- | :--- |
-| **v2.5.2** | 🌟 **Latest Stable** | [**⬇️ Download `MacOmniTool-v2.5.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip) | [GitHub Release v2.5.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.2) |
-| **v2.5.1** | 📦 **Previous Stable** | [**⬇️ Download `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
-| **v2.5.0** | 📦 **Archive** | [**⬇️ Download `MacOmniTool-v2.5.0-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.0-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.0/MacOmniTool-v2.5.0-macOS.zip) | [GitHub Release v2.5.0](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.0) |
+| **v2.5.3** | 🌟 **Latest Stable** | [**⬇️ Download `MacOmniTool-v2.5.3-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.3-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-macOS.zip) | [GitHub Release v2.5.3](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.3) |
+| **v2.5.2** | 📦 **Previous Stable** | [**⬇️ Download `MacOmniTool-v2.5.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip) | [GitHub Release v2.5.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.2) |
+| **v2.5.1** | 📦 **Archive** | [**⬇️ Download `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
 
 ### ⚡ Quick Installation Steps (30 Seconds)
-1. Download **`MacOmniTool-v2.5.2-Installer.dmg`** above and double-click to open it.
+1. Download **`MacOmniTool-v2.5.3-Installer.dmg`** above and double-click to open it.
 2. Drag **`MacOmniTool.app`** into the **`Applications`** folder.
 3. **First Launch on a New Mac (Gatekeeper Bypass)**: Because this is a free community open-source app without a paid \$99/year Apple Developer notarization certificate, double-click **`Mo-Khoa-App-Tren-May-Moi.command`** inside the `.dmg` (or run the command below in Terminal once):
    ```bash
@@ -132,13 +132,21 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the complete changelog:
 3. **🧠 Lean SQLite Clipboard & 75s Idle `--ocr-worker` Isolation**:
    - Moved Clipboard pagination/offsets into SQLite without loading `full_text` into RAM up front, reused a TTL-cached `LanguageAvailability` instance, and isolated Vision OCR into an auto-exiting `--ocr-worker` subprocess that frees ~30.5 MB of Neural Engine caches after 75s idle.
 
+### ✨ Version 2.5.3 — macOS 26 Offline Translation Fix (Regional Variants, Cache & Pack Status)
+1. **🌍 Regional Variant Resolution & Fallback Retry (`translate_bridge.swift`, `translate.rs`)**:
+   - Resolved concrete `Locale.Language` pairs directly from `LanguageAvailability().supportedLanguages` (`en-US`, `en-GB`, `en-AU`, `en-CA`, `en-SG`, `zh-Hant-TW`, `zh-Hant-HK`, etc., prioritizing `Locale.current.language`), normalized underscore codes (`en_GB`, `vi_VN`), added `TranslationSession.isReady` probing, typed `TranslationError` classification, and regional retry fallback with `stderr` diagnostics.
+2. **♻️ Positive-Only Cache & Instant Invalidation (`translate_bridge.swift`, `dashboard.rs`)**:
+   - Removed permanent negative availability caching and the retained `LanguageAvailability` singleton; added `clear_translation_cache()` wired into Settings `🔄` refresh and **Open Language Settings** so newly installed packs take effect immediately without restarting.
+3. **📊 Accurate Installed Source Pack Status (`tab_settings.rs`)**:
+   - Excluded ICU `zh-Hans ↔ zh-Hant` conversion from Apple pack counts, displayed actual installed source tags (e.g., `EN, JA, ZH-S, ZH-T, KO → VI`), and surfaced **Open Language Settings** whenever the primary source pack (`EN` or `VI`) is missing.
+
 ---
 
 ## 🏗️ Modular Project Structure
 
 ```text
 mac-omni-tool/
-├── Cargo.toml                      # Rust Workspace configuration (v2.5.2, MIT License)
+├── Cargo.toml                      # Rust Workspace configuration (v2.5.3, MIT License)
 ├── build.rs                        # Build-time locale JSON auto-discovery & Translation weak-link
 ├── locales/                        # Single-file-per-language JSON catalogs (en.json, vi.json, ...)
 ├── LICENSE                         # MIT Open-Source License (Copyright (c) 2026 khacthang)

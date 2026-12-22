@@ -48,13 +48,13 @@ pub use selection_popup::{
     SelectionKind,
 };
 pub use translate::{
-    addon_directory, addon_model_path, cancel_translation_addon_download, detect_text_language,
-    get_translation_addon_download_progress, get_translation_capability, language_display_name,
-    merge_wrapped_sentences, normalize_lang_code, open_macos_translation_language_settings,
-    remove_translation_addon, should_auto_translate_blocks, should_skip_translation,
-    start_translation_addon_download, translate_blocks_chunked, translate_region_png,
-    AddonDownloadProgress, LiveTranslationResult, TranslatedBlock, TranslationCapabilityKind,
-    TranslationCapabilityStatus, TranslationFailure,
+    addon_directory, addon_model_path, cancel_translation_addon_download, clear_translation_cache,
+    detect_text_language, get_translation_addon_download_progress, get_translation_capability,
+    language_display_name, merge_wrapped_sentences, normalize_lang_code,
+    open_macos_translation_language_settings, remove_translation_addon,
+    should_auto_translate_blocks, should_skip_translation, start_translation_addon_download,
+    translate_blocks_chunked, translate_region_png, AddonDownloadProgress, LiveTranslationResult,
+    TranslatedBlock, TranslationCapabilityKind, TranslationCapabilityStatus, TranslationFailure,
 };
 
 #[cfg(test)]
@@ -337,5 +337,15 @@ mod tests {
             &mk(&["选择屏幕区域进行翻译"]),
             "zh-Hant"
         ));
+    }
+
+    #[test]
+    fn test_normalize_lang_code_regional_and_underscores() {
+        assert_eq!(normalize_lang_code("en_GB"), "en");
+        assert_eq!(normalize_lang_code("en-US"), "en");
+        assert_eq!(normalize_lang_code("vi_VN"), "vi");
+        assert_eq!(normalize_lang_code("zh_Hant_HK"), "zh-Hant");
+        assert_eq!(normalize_lang_code("zh_Hans_CN"), "zh-Hans");
+        clear_translation_cache();
     }
 }

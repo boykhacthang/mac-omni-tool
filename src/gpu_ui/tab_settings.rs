@@ -927,14 +927,56 @@ impl DashboardState {
                                         p.success,
                                         p.success_soft,
                                     );
+                                    let compact_tag = |code: &str| -> &'static str {
+                                        match code {
+                                            "en" => "EN",
+                                            "ja" => "JA",
+                                            "zh-Hans" => "ZH-S",
+                                            "zh-Hant" => "ZH-T",
+                                            "ko" => "KO",
+                                            "vi" => "VI",
+                                            _ => "AUTO",
+                                        }
+                                    };
+                                    let detail = if tr_cap.installed_sources.is_empty() {
+                                        format!("macOS {} • Offline (0 MB RAM)", tr_cap.macos_major)
+                                    } else {
+                                        let tags = tr_cap
+                                            .installed_sources
+                                            .iter()
+                                            .map(|s| compact_tag(s.as_str()))
+                                            .collect::<Vec<_>>()
+                                            .join(", ");
+                                        format!(
+                                            "macOS {} • Offline ({} → {})",
+                                            tr_cap.macos_major,
+                                            tags,
+                                            compact_tag(tr_cap.target_lang.as_str())
+                                        )
+                                    };
                                     ui.label(
-                                        RichText::new(format!(
-                                            "macOS {} • Offline (0 MB RAM)",
-                                            tr_cap.macos_major
-                                        ))
-                                        .size(11.5)
-                                        .color(p.text_secondary),
+                                        RichText::new(detail)
+                                            .size(11.5)
+                                            .color(p.text_secondary),
                                     );
+                                    let primary_src = if tr_cap.target_lang == "en" {
+                                        "vi"
+                                    } else {
+                                        "en"
+                                    };
+                                    let has_primary = tr_cap
+                                        .installed_sources
+                                        .iter()
+                                        .any(|s| s == primary_src);
+                                    if !has_primary
+                                        && secondary_button(
+                                            ui,
+                                            t("settings.open_language_settings"),
+                                        )
+                                        .clicked()
+                                    {
+                                        core_display::open_macos_translation_language_settings();
+                                    }
                                 }
                                 core_display::TranslationCapabilityKind::NeedsAppleLanguagePack => {
                                     badge_pill(

@@ -3,24 +3,11 @@ import NaturalLanguage
 import Translation
 
 private let cacheLock = NSLock()
-private var cachedAvailability: [String: Int32] = [:]
+private var cachedResolvedPairs: [String: (Locale.Language, Locale.Language)] = [:]
 private var cachedSessions: [String: AnyObject] = [:]
-private var sharedLangAvailabilityBox: Any? = nil
 private let sessionIdleTtlSec: TimeInterval = 120.0
 private var sessionCacheGen: UInt64 = 0
 private var sessionLastUsedAt: Date = .distantPast
-
-@available(macOS 26.0, *)
-private func sharedLanguageAvailability() -> LanguageAvailability {
-    cacheLock.lock()
-    defer { cacheLock.unlock() }
-    if let existing = sharedLangAvailabilityBox as? LanguageAvailability {
-        return existing
-    }
-    let created = LanguageAvailability()
-    sharedLangAvailabilityBox = created
-    return created
-}
 
 private func scheduleSessionIdleCleanupLocked() {
     sessionLastUsedAt = Date()
@@ -30,7 +17,7 @@ private func scheduleSessionIdleCleanupLocked() {
         cacheLock.lock()
         if sessionCacheGen == expectedGen {
             cachedSessions.removeAll()
-            sharedLangAvailabilityBox = nil
+            cachedResolvedPairs.removeAll()
         }
         cacheLock.unlock()
     }
@@ -44,15 +31,21 @@ private func touchSessionCacheActivity() {
     cacheLock.unlock()
 }
 
-private func getCachedAvail(_ key: String) -> Int32? {
+private func getCachedResolvedPair(_ key: String) -> (Locale.Language, Locale.Language)? {
     cacheLock.lock()
     defer { cacheLock.unlock() }
-    return cachedAvailability[key]
+    if !cachedResolvedPairs.isEmpty && Date().timeIntervalSince(sessionLastUsedAt) >= sessionIdleTtlSec {
+        cachedSessions.removeAll()
+        cachedResolvedPairs.removeAll()
+        return nil
+    }
+    return cachedResolvedPairs[key]
 }
 
-private func setCachedAvail(_ key: String, _ val: Int32) {
+private func setCachedResolvedPair(_ key: String, _ pair: (Locale.Language, Locale.Language)) {
     cacheLock.lock()
-    cachedAvailability[key] = val
+    cachedResolvedPairs[key] = pair
+    scheduleSessionIdleCleanupLocked()
     cacheLock.unlock()
 }
 
@@ -61,6 +54,7 @@ private func getCachedSessionObj(_ key: String) -> AnyObject? {
     defer { cacheLock.unlock() }
     if !cachedSessions.isEmpty && Date().timeIntervalSince(sessionLastUsedAt) >= sessionIdleTtlSec {
         cachedSessions.removeAll()
+        cachedResolvedPairs.removeAll()
         return nil
     }
     if let obj = cachedSessions[key] {
@@ -80,7 +74,16 @@ private func setCachedSessionObj(_ key: String, _ obj: AnyObject) {
 private func evictSessionCache(_ key: String) {
     cacheLock.lock()
     cachedSessions.removeValue(forKey: key)
-    cachedAvailability.removeValue(forKey: key)
+    cachedResolvedPairs.removeValue(forKey: key)
+    cacheLock.unlock()
+}
+
+@_cdecl("omni_swift_clear_translation_cache")
+public func omniSwiftClearTranslationCache() {
+    cacheLock.lock()
+    cachedSessions.removeAll()
+    cachedResolvedPairs.removeAll()
+    sessionCacheGen &+= 1
     cacheLock.unlock()
 }
 
@@ -129,50 +132,183 @@ private func waitForAsync(_ timeout: TimeInterval, _ work: @escaping (@escaping 
     }
 }
 
-@_cdecl("omni_swift_translation_capability")
-public func omniSwiftTranslationCapability(_ targetPtr: UnsafePointer<CChar>) -> Int32 {
+private func matchesNormalizedLang(_ lang: Locale.Language, code: String) -> Bool {
+    let langCode = lang.languageCode?.identifier.lowercased() ?? ""
+    if code == "zh-Hant" {
+        guard langCode == "zh" else { return false }
+        let script = lang.script?.identifier.lowercased() ?? ""
+        let region = lang.region?.identifier.uppercased() ?? ""
+        return script == "hant" || region == "TW" || region == "HK" || region == "MO"
+    }
+    if code == "zh-Hans" {
+        guard langCode == "zh" else { return false }
+        return !matchesNormalizedLang(lang, code: "zh-Hant")
+    }
+    return langCode == code.lowercased()
+}
+
+private func preferredRegions(for code: String) -> [String] {
+    switch code {
+    case "en": return ["US", "GB", "AU", "CA", "SG", "IN", "IE", "NZ", "ZA"]
+    case "vi": return ["VN"]
+    case "ja": return ["JP"]
+    case "ko": return ["KR"]
+    case "zh-Hans": return ["CN"]
+    case "zh-Hant": return ["TW", "HK"]
+    case "fr": return ["FR", "CA", "CH", "BE"]
+    case "de": return ["DE", "AT", "CH"]
+    case "es": return ["ES", "US", "MX", "CL"]
+    default: return []
+    }
+}
+
+private func candidateLanguages(for code: String, supported: [Locale.Language]) -> [Locale.Language] {
+    let matching = supported.filter { matchesNormalizedLang($0, code: code) }
+    var ordered: [Locale.Language] = []
+    var seen: Set<String> = []
+
+    func appendUnique(_ lang: Locale.Language) {
+        let id = lang.maximalIdentifier
+        if seen.insert(id).inserted {
+            ordered.append(lang)
+        }
+    }
+
+    let currentLang = Locale.current.language
+    if matchesNormalizedLang(currentLang, code: code),
+       let curRegion = currentLang.region?.identifier.uppercased() {
+        for cand in matching where cand.region?.identifier.uppercased() == curRegion {
+            appendUnique(cand)
+        }
+    }
+
+    for region in preferredRegions(for: code) {
+        for cand in matching where cand.region?.identifier.uppercased() == region {
+            appendUnique(cand)
+        }
+    }
+
+    for cand in matching {
+        appendUnique(cand)
+    }
+
+    appendUnique(Locale.Language(identifier: code))
+    return ordered
+}
+
+@available(macOS 26.0, *)
+private struct ResolvedPairResult {
+    let status: Int32
+    let installedPairs: [(Locale.Language, Locale.Language)]
+    let supportedPairs: [(Locale.Language, Locale.Language)]
+}
+
+@available(macOS 26.0, *)
+private func resolveLanguagePairs(
+    _ av: LanguageAvailability,
+    supported: [Locale.Language],
+    sourceCode: String,
+    targetCode: String,
+    stopAtFirstInstalled: Bool
+) async -> ResolvedPairResult {
+    let srcCands = candidateLanguages(for: sourceCode, supported: supported)
+    let tgtCands = candidateLanguages(for: targetCode, supported: supported)
+
+    var testPairs: [(Locale.Language, Locale.Language)] = []
+    var seenKeys: Set<String> = []
+    func enqueue(_ s: Locale.Language, _ t: Locale.Language) {
+        let k = "\(s.maximalIdentifier)->\(t.maximalIdentifier)"
+        if seenKeys.insert(k).inserted {
+            testPairs.append((s, t))
+        }
+    }
+
+    if let s0 = srcCands.first, let t0 = tgtCands.first {
+        enqueue(s0, t0)
+        for s in srcCands {
+            enqueue(s, t0)
+        }
+        for t in tgtCands {
+            enqueue(s0, t)
+        }
+    }
+    for s in srcCands {
+        for t in tgtCands {
+            enqueue(s, t)
+        }
+    }
+
+    var installedPairs: [(Locale.Language, Locale.Language)] = []
+    var supportedPairs: [(Locale.Language, Locale.Language)] = []
+
+    for (s, t) in testPairs {
+        let st = await av.status(from: s, to: t)
+        if st == .installed {
+            installedPairs.append((s, t))
+            if stopAtFirstInstalled {
+                break
+            }
+        } else if st == .supported {
+            supportedPairs.append((s, t))
+        }
+    }
+
+    if installedPairs.isEmpty && !supportedPairs.isEmpty {
+        for (s, t) in supportedPairs.prefix(6) {
+            let probe = TranslationSession(installedSource: s, target: t)
+            if await probe.isReady {
+                installedPairs.append((s, t))
+                break
+            }
+        }
+    }
+
+    let status: Int32 = !installedPairs.isEmpty ? 2 : (!supportedPairs.isEmpty ? 1 : 0)
+    return ResolvedPairResult(
+        status: status,
+        installedPairs: installedPairs,
+        supportedPairs: supportedPairs
+    )
+}
+
+private func computeTranslationCapabilityDetail(_ targetRaw: String) -> (Int32, [String]) {
     if #available(macOS 26.0, *) {
-        let targetRaw = String(cString: targetPtr).trimmingCharacters(in: .whitespacesAndNewlines)
-        let target = normalizeIsoLang(targetRaw.isEmpty ? "vi" : targetRaw)
-        let av = sharedLanguageAvailability()
+        let trimmed = targetRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let target = normalizeIsoLang(trimmed.isEmpty ? "vi" : trimmed)
         let lock = NSLock()
-        var installedCount: Int32 = 0
+        var installedSources: [String] = []
         var supportedCount: Int32 = 0
 
-        waitForAsync(5.0) { finish in
+        waitForAsync(8.0) { finish in
             Task.detached {
-                var ins: Int32 = 0
+                let av = LanguageAvailability()
+                let supported = await av.supportedLanguages
+                var insSources: [String] = []
                 var sup: Int32 = 0
                 for src in ["en", "ja", "zh-Hans", "zh-Hant", "ko", "vi"] where src != target {
+                    // zh-Hans <-> zh-Hant uses Foundation ICU StringTransform, not an Apple Translation pack.
                     if (src == "zh-Hans" && target == "zh-Hant")
                         || (src == "zh-Hant" && target == "zh-Hans")
                     {
-                        ins += 1
                         continue
                     }
                     let key = "\(src)->\(target)"
-                    if let cached = getCachedAvail(key) {
-                        if cached == 2 {
-                            ins += 1
-                        } else if cached == 1 {
-                            sup += 1
-                        }
-                        continue
-                    }
-                    let st = await av.status(
-                        from: Locale.Language(identifier: src),
-                        to: Locale.Language(identifier: target)
+                    let resolved = await resolveLanguagePairs(
+                        av,
+                        supported: supported,
+                        sourceCode: src,
+                        targetCode: target,
+                        stopAtFirstInstalled: true
                     )
-                    if st == .installed {
-                        ins += 1
-                        setCachedAvail(key, 2)
-                    } else if st == .supported {
+                    if resolved.status == 2, let pair = resolved.installedPairs.first {
+                        setCachedResolvedPair(key, pair)
+                        insSources.append(src)
+                    } else if resolved.status == 1 {
                         sup += 1
-                        setCachedAvail(key, 1)
                     }
                 }
                 lock.lock()
-                installedCount = ins
+                installedSources = insSources
                 supportedCount = sup
                 lock.unlock()
                 finish()
@@ -180,19 +316,38 @@ public func omniSwiftTranslationCapability(_ targetPtr: UnsafePointer<CChar>) ->
         }
 
         lock.lock()
-        let ins = installedCount
+        let sources = installedSources
         let sup = supportedCount
         lock.unlock()
-        if ins > 0 { return 2 }
-        if sup > 0 { return 1 }
-        return 1
+        if !sources.isEmpty { return (2, sources) }
+        if sup > 0 { return (1, []) }
+        return (1, [])
     } else {
-        return 0
+        return (0, [])
     }
 }
 
+@_cdecl("omni_swift_translation_capability")
+public func omniSwiftTranslationCapability(_ targetPtr: UnsafePointer<CChar>) -> Int32 {
+    let targetRaw = String(cString: targetPtr)
+    return computeTranslationCapabilityDetail(targetRaw).0
+}
+
+@_cdecl("omni_swift_translation_capability_detail")
+public func omniSwiftTranslationCapabilityDetail(_ targetPtr: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>? {
+    let targetRaw = String(cString: targetPtr)
+    let (code, installedSources) = computeTranslationCapabilityDetail(targetRaw)
+    return encodeJsonString([
+        "code": Int(code),
+        "installed_sources": installedSources
+    ])
+}
+
 internal func normalizeIsoLang(_ code: String) -> String {
-    let lower = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let lower = code
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "_", with: "-")
+        .lowercased()
     if lower.hasPrefix("ja") { return "ja" }
     if lower.hasPrefix("vi") { return "vi" }
     if lower.hasPrefix("zh") {
@@ -379,9 +534,6 @@ public func omniSwiftTranslateStream(
 
     if #available(macOS 26.0, *) {
         let key = "\(sourceCode)->\(targetCode)"
-        let srcLang = Locale.Language(identifier: sourceCode)
-        let tgtLang = Locale.Language(identifier: targetCode)
-        let av = sharedLanguageAvailability()
         let lock = NSLock()
         let ctxAddr = userCtx.map { UInt(bitPattern: $0) } ?? 0
         let timeoutSec = max(25.0, Double(lines.count) * 1.5 + 10.0)
@@ -393,100 +545,199 @@ public func omniSwiftTranslateStream(
 
         waitForAsync(timeoutSec) { finish in
             Task.detached {
-                var availCode = getCachedAvail(key)
-                if availCode == nil {
-                    let status = await av.status(from: srcLang, to: tgtLang)
-                    let mapped: Int32 = status == .installed ? 2 : (status == .supported ? 1 : 0)
-                    setCachedAvail(key, mapped)
-                    availCode = mapped
-                }
-                if availCode != 2 {
-                    let code = availCode == 1 ? "not_installed" : "unsupported_pair"
-                    lock.lock()
-                    outPayload = [
-                        "ok": false,
-                        "code": code,
-                        "source": sourceCode,
-                        "target": targetCode,
-                        "error": "Language pair \(sourceCode)->\(targetCode) is not installed offline"
-                    ]
-                    lock.unlock()
-                    finish()
-                    return
+                func isMissingPackError(_ error: Error) -> Bool {
+                    if TranslationError.notInstalled ~= error
+                        || TranslationError.unsupportedLanguagePairing ~= error
+                        || TranslationError.unsupportedSourceLanguage ~= error
+                        || TranslationError.unsupportedTargetLanguage ~= error
+                    {
+                        return true
+                    }
+                    let errDetail = String(describing: error)
+                    return errDetail.contains("notInstalled")
+                        || errDetail.contains("unsupportedLanguagePairing")
+                        || errDetail.contains("unsupportedSourceLanguage")
+                        || errDetail.contains("unsupportedTargetLanguage")
                 }
 
-                let session: TranslationSession
-                if let cached = getCachedSessionObj(key) as? TranslationSession {
-                    session = cached
+                let cachedPair = getCachedResolvedPair(key)
+                var attempts: [(Locale.Language, Locale.Language, Bool)] = []
+                var triedKeys: Set<String> = []
+                var hasFreshResolve = false
+
+                func queueAttempt(_ s: Locale.Language, _ t: Locale.Language, useCachedSession: Bool) {
+                    let ak = "\(s.maximalIdentifier)->\(t.maximalIdentifier)"
+                    if triedKeys.insert(ak).inserted {
+                        attempts.append((s, t, useCachedSession))
+                    }
+                }
+
+                if let cp = cachedPair {
+                    queueAttempt(cp.0, cp.1, useCachedSession: true)
                 } else {
-                    session = TranslationSession(installedSource: srcLang, target: tgtLang)
-                    setCachedSessionObj(key, session)
-                }
-
-                do {
-                    let requests = lines.enumerated().map { (idx, line) in
-                        TranslationSession.Request(sourceText: line, clientIdentifier: "\(idx)")
-                    }
-                    var mapped = lines
-                    var emittedCount = 0
-                    var cancelled = false
-                    for try await resp in session.translate(batch: requests) {
-                        touchSessionCacheActivity()
-                        let idx: Int
-                        if let cid = resp.clientIdentifier,
-                           let parsedIdx = Int(cid),
-                           parsedIdx >= 0 && parsedIdx < mapped.count {
-                            idx = parsedIdx
-                        } else {
-                            idx = min(emittedCount, mapped.count - 1)
+                    hasFreshResolve = true
+                    let av = LanguageAvailability()
+                    let supported = await av.supportedLanguages
+                    let resolved = await resolveLanguagePairs(
+                        av,
+                        supported: supported,
+                        sourceCode: sourceCode,
+                        targetCode: targetCode,
+                        stopAtFirstInstalled: false
+                    )
+                    if !resolved.installedPairs.isEmpty {
+                        setCachedResolvedPair(key, resolved.installedPairs[0])
+                        for p in resolved.installedPairs.prefix(3) {
+                            queueAttempt(p.0, p.1, useCachedSession: false)
                         }
-                        emittedCount += 1
-                        mapped[idx] = resp.targetText
-                        if let cb = onLine {
-                            let rawCtx = ctxAddr == 0 ? nil : UnsafeMutableRawPointer(bitPattern: ctxAddr)
-                            let keepGoing = resp.targetText.withCString { cstr in
-                                cb(Int32(idx), cstr, rawCtx)
-                            }
-                            if keepGoing == 0 {
-                                cancelled = true
-                                break
-                            }
+                    } else if !resolved.supportedPairs.isEmpty {
+                        for p in resolved.supportedPairs.prefix(3) {
+                            queueAttempt(p.0, p.1, useCachedSession: false)
                         }
-                    }
-                    lock.lock()
-                    if cancelled {
+                    } else {
+                        lock.lock()
                         outPayload = [
                             "ok": false,
-                            "code": "cancelled",
+                            "code": "unsupported_pair",
                             "source": sourceCode,
                             "target": targetCode,
-                            "error": "cancelled"
+                            "error": "Language pair \(sourceCode)->\(targetCode) is not supported offline"
                         ]
-                    } else {
-                        outPayload = [
-                            "ok": true,
-                            "source": sourceCode,
-                            "target": targetCode,
-                            "translations": mapped
-                        ]
+                        lock.unlock()
+                        finish()
+                        return
                     }
-                    lock.unlock()
-                } catch {
-                    evictSessionCache(key)
-                    let errDetail = String(describing: error)
-                    let errCode = (errDetail.contains("notInstalled") || errDetail.contains("unsupportedLanguagePairing"))
-                        ? "not_installed"
-                        : "runtime_error"
-                    lock.lock()
+                }
+
+                let requests = lines.enumerated().map { (idx, line) in
+                    TranslationSession.Request(sourceText: line, clientIdentifier: "\(idx)")
+                }
+
+                var attemptIdx = 0
+                var maxAttempts = 3
+                var succeeded = false
+                var cancelled = false
+                var lastErrCode = "not_installed"
+                var lastErrMsg = "Language pair \(sourceCode)->\(targetCode) is not installed offline"
+                var finalMapped = lines
+
+                while attemptIdx < attempts.count && attemptIdx < maxAttempts {
+                    let (srcLang, tgtLang, useCachedSession) = attempts[attemptIdx]
+                    attemptIdx += 1
+
+                    let session: TranslationSession
+                    if useCachedSession, let cached = getCachedSessionObj(key) as? TranslationSession {
+                        session = cached
+                    } else {
+                        session = TranslationSession(installedSource: srcLang, target: tgtLang)
+                    }
+
+                    var emittedCount = 0
+                    do {
+                        var mapped = lines
+                        for try await resp in session.translate(batch: requests) {
+                            touchSessionCacheActivity()
+                            let idx: Int
+                            if let cid = resp.clientIdentifier,
+                               let parsedIdx = Int(cid),
+                               parsedIdx >= 0 && parsedIdx < mapped.count {
+                                idx = parsedIdx
+                            } else {
+                                idx = min(emittedCount, mapped.count - 1)
+                            }
+                            emittedCount += 1
+                            mapped[idx] = resp.targetText
+                            if let cb = onLine {
+                                let rawCtx = ctxAddr == 0 ? nil : UnsafeMutableRawPointer(bitPattern: ctxAddr)
+                                let keepGoing = resp.targetText.withCString { cstr in
+                                    cb(Int32(idx), cstr, rawCtx)
+                                }
+                                if keepGoing == 0 {
+                                    cancelled = true
+                                    break
+                                }
+                            }
+                        }
+                        if !cancelled {
+                            setCachedResolvedPair(key, (srcLang, tgtLang))
+                            setCachedSessionObj(key, session)
+                            finalMapped = mapped
+                            succeeded = true
+                        }
+                        break
+                    } catch {
+                        let missing = isMissingPackError(error)
+                        let errDetail = String(describing: error)
+                        fputs(
+                            "[MacOmniTool][translate] \(srcLang.maximalIdentifier)->\(tgtLang.maximalIdentifier) failed: \(errDetail)\n",
+                            stderr
+                        )
+                        lastErrCode = missing ? "not_installed" : "runtime_error"
+                        lastErrMsg = "\(error.localizedDescription) [\(errDetail)]"
+
+                        if useCachedSession {
+                            evictSessionCache(key)
+                        }
+
+                        if emittedCount > 0 {
+                            break
+                        }
+
+                        if useCachedSession && !hasFreshResolve {
+                            hasFreshResolve = true
+                            maxAttempts = 4
+                            let av = LanguageAvailability()
+                            let supported = await av.supportedLanguages
+                            let resolved = await resolveLanguagePairs(
+                                av,
+                                supported: supported,
+                                sourceCode: sourceCode,
+                                targetCode: targetCode,
+                                stopAtFirstInstalled: false
+                            )
+                            for p in resolved.installedPairs.prefix(3) {
+                                queueAttempt(p.0, p.1, useCachedSession: false)
+                            }
+                            if resolved.installedPairs.isEmpty {
+                                for p in resolved.supportedPairs.prefix(3) {
+                                    queueAttempt(p.0, p.1, useCachedSession: false)
+                                }
+                            }
+                        }
+
+                        if !missing {
+                            break
+                        }
+                    }
+                }
+
+                lock.lock()
+                if cancelled {
                     outPayload = [
                         "ok": false,
-                        "code": errCode,
+                        "code": "cancelled",
                         "source": sourceCode,
                         "target": targetCode,
-                        "error": "\(error.localizedDescription)"
+                        "error": "cancelled"
                     ]
-                    lock.unlock()
+                } else if succeeded {
+                    outPayload = [
+                        "ok": true,
+                        "source": sourceCode,
+                        "target": targetCode,
+                        "translations": finalMapped
+                    ]
+                } else {
+                    evictSessionCache(key)
+                    outPayload = [
+                        "ok": false,
+                        "code": lastErrCode,
+                        "source": sourceCode,
+                        "target": targetCode,
+                        "error": lastErrMsg
+                    ]
                 }
+                lock.unlock()
                 finish()
             }
         }
