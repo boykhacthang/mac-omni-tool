@@ -3,7 +3,7 @@
 > 🌐 **Language / Ngôn ngữ**: **[🇬🇧 English](README.md)** | [🇻🇳 Tiếng Việt](README.vi.md)
 
 [![Edition](https://img.shields.io/badge/Edition-Free_Community-10b981?style=flat-square)](#)
-[![Version](https://img.shields.io/badge/Version-2.5.3-3b82f6?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-2.5.4-3b82f6?style=flat-square)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 [![Platform](https://img.shields.io/badge/macOS-Apple_Silicon_(arm64)-000000?style=flat-square&logo=apple)](#)
 [![Built with Rust](https://img.shields.io/badge/Built_with-Rust-dea584?style=flat-square&logo=rust)](#)
@@ -20,12 +20,12 @@ You can download the pre-built **`.dmg` Installer** or **`.zip` App Bundle** dir
 
 | Version | Status | 💿 macOS `.dmg` Installer | 🗜️ macOS `.zip` Portable | 📋 Release Page |
 | :--- | :--- | :--- | :--- | :--- |
-| **v2.5.3** | 🌟 **Latest Stable** | [**⬇️ Download `MacOmniTool-v2.5.3-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.3-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-macOS.zip) | [GitHub Release v2.5.3](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.3) |
-| **v2.5.2** | 📦 **Previous Stable** | [**⬇️ Download `MacOmniTool-v2.5.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip) | [GitHub Release v2.5.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.2) |
-| **v2.5.1** | 📦 **Archive** | [**⬇️ Download `MacOmniTool-v2.5.1-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.1-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.1/MacOmniTool-v2.5.1-macOS.zip) | [GitHub Release v2.5.1](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.1) |
+| **v2.5.4** | 🌟 **Latest Stable** | [**⬇️ Download `MacOmniTool-v2.5.4-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.4/MacOmniTool-v2.5.4-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.4-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.4/MacOmniTool-v2.5.4-macOS.zip) | [GitHub Release v2.5.4](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.4) |
+| **v2.5.3** | 📦 **Previous Stable** | [**⬇️ Download `MacOmniTool-v2.5.3-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.3-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-macOS.zip) | [GitHub Release v2.5.3](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.3) |
+| **v2.5.2** | 📦 **Archive** | [**⬇️ Download `MacOmniTool-v2.5.2-Installer.dmg`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-Installer.dmg) | [**⬇️ Download `MacOmniTool-v2.5.2-macOS.zip`**](https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.2/MacOmniTool-v2.5.2-macOS.zip) | [GitHub Release v2.5.2](https://github.com/boykhacthang/mac-omni-tool/releases/tag/v2.5.2) |
 
 ### ⚡ Quick Installation Steps (30 Seconds)
-1. Download **`MacOmniTool-v2.5.3-Installer.dmg`** above and double-click to open it.
+1. Download **`MacOmniTool-v2.5.4-Installer.dmg`** above and double-click to open it.
 2. Drag **`MacOmniTool.app`** into the **`Applications`** folder.
 3. **First Launch on a New Mac (Gatekeeper Bypass)**: Because this is a free community open-source app without a paid \$99/year Apple Developer notarization certificate, double-click **`Mo-Khoa-App-Tren-May-Moi.command`** inside the `.dmg` (or run the command below in Terminal once):
    ```bash
@@ -140,13 +140,18 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the complete changelog:
 3. **📊 Accurate Installed Source Pack Status (`tab_settings.rs`)**:
    - Excluded ICU `zh-Hans ↔ zh-Hant` conversion from Apple pack counts, displayed actual installed source tags (e.g., `EN, JA, ZH-S, ZH-T, KO → VI`), and surfaced **Open Language Settings** whenever the primary source pack (`EN` or `VI`) is missing.
 
+### ✨ Version 2.5.4 — Cross-Display Left/Right Window Snapping
+1. **🖥️ Seamless Cross-Display Stepping (`core-window`, `tiling.rs`, `macos_window.rs`)**:
+   - Pressing `right_half` when already snapped to the right half of a monitor jumps straight to the left half of the adjacent monitor on the right (and symmetrically for `left_half`), clamping at physical outer edges. Works across arbitrary `NSScreen.screens` ordering (negative-X left displays, 3+ monitors), ignores vertically stacked monitors, handles Terminal cell-rounding and min-width clamped apps via `LAST_SNAP_STATES`, and keeps mouse edge-snap drops strictly on the target display.
+   - Applies identically to both external macOS apps and `MacOmniTool`'s own window, covered by `test_cross_display_left_right_half_stepping`.
+
 ---
 
 ## 🏗️ Modular Project Structure
 
 ```text
 mac-omni-tool/
-├── Cargo.toml                      # Rust Workspace configuration (v2.5.3, MIT License)
+├── Cargo.toml                      # Rust Workspace configuration (v2.5.4, MIT License)
 ├── build.rs                        # Build-time locale JSON auto-discovery & Translation weak-link
 ├── locales/                        # Single-file-per-language JSON catalogs (en.json, vi.json, ...)
 ├── LICENSE                         # MIT Open-Source License (Copyright (c) 2026 khacthang)

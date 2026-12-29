@@ -1,9 +1,9 @@
 {
-  "version": "2.5.3",
-  "published_at": "2026-12-22",
-  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-macOS.zip",
-  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.3/MacOmniTool-v2.5.3-Installer.dmg",
-  "sha256_zip": "19f1dbf39e0b14f9537c8e55c237327ef719ea1e6a7f4fa5c0bb22c9e2a8405b",
-  "notes_en": "v2.5.3: Fixed macOS 26 EN -> VI offline translation falsely reporting missing language packs: resolves concrete regional Locale.Language variants from LanguageAvailability.supportedLanguages (en-US/en-GB/en-AU/zh-Hant-HK...), eliminates permanent negative availability caching with explicit Swift cache invalidation on Refresh/Language Settings, adds TranslationSession.isReady probing and regional retry fallback, and displays installed source language packs accurately in Settings.",
-  "notes_vi": "v2.5.3: S\u1eeda tri\u1ec7t \u0111\u1ec3 l\u1ed7i d\u1ecbch offline EN \u2192 VI tr\u00ean macOS 26 (b\u00e1o ch\u01b0a t\u1ea3i g\u00f3i ng\u00f4n ng\u1eef d\u00f9 \u0111\u00e3 c\u00e0i): t\u1ef1 kh\u1edbp bi\u1ebfn th\u1ec3 v\u00f9ng t\u1eeb LanguageAvailability.supportedLanguages (en-US/en-GB/en-AU/zh-Hant-HK\u2026), b\u1ecf cache \u00e2m t\u00ednh v\u0129nh vi\u1ec5n v\u00e0 th\u00eam x\u00f3a cache Swift khi b\u1ea5m L\u00e0m m\u1edbi/M\u1edf C\u00e0i \u0111\u1eb7t Ng\u00f4n ng\u1eef, th\u00eam probe TranslationSession.isReady + th\u1eed l\u1ea1i bi\u1ebfn th\u1ec3 v\u00f9ng, v\u00e0 hi\u1ec3n th\u1ecb r\u00f5 danh s\u00e1ch g\u00f3i ngu\u1ed3n \u0111\u00e3 c\u00e0i trong C\u00e0i \u0111\u1eb7t."
+  "version": "2.5.4",
+  "published_at": "2026-12-29",
+  "zip_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.4/MacOmniTool-v2.5.4-macOS.zip",
+  "dmg_url": "https://github.com/boykhacthang/mac-omni-tool/raw/main/releases/v2.5.4/MacOmniTool-v2.5.4-Installer.dmg",
+  "sha256_zip": "65bbc3ddbe42898841593a92f479cd181e9df3b6e44fbbb92cbd6adac662946b",
+  "notes_en": "v2.5.4: Added cross-display Left/Right half window snapping via keyboard shortcuts (pressing right_half at the right half steps to the left half of the adjacent right monitor and vice versa), working consistently for both external apps and Mac Omni Tool's own window with full support for unsorted/negative-X displays, Terminal rounding, min-width clamped apps, and unchanged mouse edge-snap behavior.",
+  "notes_vi": "v2.5.4: H\u1ed7 tr\u1ee3 chia c\u1eeda s\u1ed5 Tr\u00e1i/Ph\u1ea3i xuy\u00ean nhi\u1ec1u m\u00e0n h\u00ecnh b\u1eb1ng ph\u00edm t\u1eaft (\u0111ang \u1edf n\u1eeda ph\u1ea3i m\u00e0n tr\u00e1i b\u1ea5m ti\u1ebfp m\u0169i t\u00ean ph\u1ea3i s\u1ebd nh\u1ea3y sang n\u1eeda tr\u00e1i m\u00e0n ph\u1ea3i v\u00e0 ng\u01b0\u1ee3c l\u1ea1i), ho\u1ea1t \u0111\u1ed9ng \u0111\u1ed3ng nh\u1ea5t cho c\u1ea3 \u1ee9ng d\u1ee5ng ngo\u00e0i l\u1eabn c\u1eeda s\u1ed5 Mac Omni Tool, x\u1eed l\u00fd ch\u00ednh x\u00e1c m\u00e0n t\u1ecda \u0111\u1ed9 \u00e2m/Terminal/app min-width v\u00e0 gi\u1eef nguy\u00ean h\u00e0nh vi k\u00e9o chu\u1ed9t th\u1ea3 m\u00e9p."
 }

@@ -22,14 +22,16 @@ pub use shortcuts::{
 };
 pub use switcher::{focus_window, list_open_windows};
 pub use tiling::{
-    compute_snap_rect, compute_snap_rect_for_displays, compute_snap_rect_for_visible_displays,
-    detect_edge_snap_layout, detect_edge_snap_layout_with_visible, frontmost_application_pid,
-    get_all_display_bounds, get_all_display_full_and_visible_bounds,
-    get_all_display_visible_bounds, is_valid_edge_snap_drag, preview_edge_snap_for_drag,
-    primary_display_height, record_edge_snap_drag_start, record_edge_snap_drag_start_seq,
+    compute_snap_for_window_on_visible_displays, compute_snap_rect,
+    compute_snap_rect_for_displays, compute_snap_rect_for_visible_displays,
+    detect_edge_snap_layout, detect_edge_snap_layout_with_visible,
+    find_adjacent_horizontal_display, frontmost_application_pid, get_all_display_bounds,
+    get_all_display_full_and_visible_bounds, get_all_display_visible_bounds,
+    is_valid_edge_snap_drag, preview_edge_snap_for_drag, primary_display_height,
+    record_edge_snap_drag_start, record_edge_snap_drag_start_seq,
     register_own_window_snap_callback, snap_focused_window, snap_focused_window_at,
     try_edge_snap_frontmost_window_at, try_edge_snap_frontmost_window_with_drag,
-    was_recent_window_drag_within_ms,
+    was_recent_window_drag_within_ms, WindowSnapResult,
 };
 
 #[cfg(test)]
@@ -309,5 +311,217 @@ mod tests {
             Some((100, 100.0, 100.0, 700.0, 600.0)),
             true
         ));
+    }
+
+    #[test]
+    fn test_cross_display_left_right_half_stepping() {
+        let mk_disp = |x: f64, y: f64, w: f64, h: f64| CGRect {
+            origin: CGPoint { x, y },
+            size: CGSize {
+                width: w,
+                height: h,
+            },
+        };
+
+        // 1. Two monitors left-to-right (D0: 0..1440, D1: 1440..3360)
+        let dual_lr = vec![mk_disp(0.0, 25.0, 1440.0, 875.0), mk_disp(1440.0, 0.0, 1920.0, 1080.0)];
+
+        // Floating window on D0 -> right_half on D0
+        let s1 = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "right_half",
+            (100.0, 100.0, 800.0, 600.0),
+            true,
+            None,
+        );
+        assert_eq!((s1.display_idx, s1.effective_layout, s1.x, s1.w), (0, "right_half", 720.0, 720.0));
+
+        // Already at D0 right_half -> jumps to D1 left_half
+        let s2 = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "right_half",
+            (s1.x, s1.y, s1.w, s1.h),
+            true,
+            None,
+        );
+        assert_eq!((s2.display_idx, s2.effective_layout, s2.x, s2.w), (1, "left_half", 1440.0, 960.0));
+
+        // At D1 left_half -> right_half moves to D1 right_half
+        let s3 = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "right_half",
+            (s2.x, s2.y, s2.w, s2.h),
+            true,
+            None,
+        );
+        assert_eq!((s3.display_idx, s3.effective_layout, s3.x, s3.w), (1, "right_half", 2400.0, 960.0));
+
+        // Rightmost half of rightmost display -> clamped
+        let s4 = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "right_half",
+            (s3.x, s3.y, s3.w, s3.h),
+            true,
+            None,
+        );
+        assert_eq!((s4.display_idx, s4.effective_layout, s4.x, s4.w), (1, "right_half", 2400.0, 960.0));
+
+        // Going back left: D1 right_half -> D1 left_half -> D0 right_half -> D0 left_half -> clamped
+        let b1 = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "left_half",
+            (s4.x, s4.y, s4.w, s4.h),
+            true,
+            None,
+        );
+        assert_eq!((b1.display_idx, b1.effective_layout, b1.x, b1.w), (1, "left_half", 1440.0, 960.0));
+
+        let b2 = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "left_half",
+            (b1.x, b1.y, b1.w, b1.h),
+            true,
+            None,
+        );
+        assert_eq!((b2.display_idx, b2.effective_layout, b2.x, b2.w), (0, "right_half", 720.0, 720.0));
+
+        let b3 = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "left_half",
+            (b2.x, b2.y, b2.w, b2.h),
+            true,
+            None,
+        );
+        assert_eq!((b3.display_idx, b3.effective_layout, b3.x, b3.w), (0, "left_half", 0.0, 720.0));
+
+        let b4 = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "left_half",
+            (b3.x, b3.y, b3.w, b3.h),
+            true,
+            None,
+        );
+        assert_eq!((b4.display_idx, b4.effective_layout, b4.x, b4.w), (0, "left_half", 0.0, 720.0));
+
+        // 2. Unsorted NSScreen order: primary D0 on right (0..1512), external D1 on left (-1920..0)
+        let dual_unsorted = vec![
+            mk_disp(0.0, 33.0, 1512.0, 889.0),
+            mk_disp(-1920.0, -98.0, 1920.0, 1080.0),
+        ];
+        let u_right = compute_snap_for_window_on_visible_displays(
+            &dual_unsorted,
+            "right_half",
+            (-960.0, -98.0, 960.0, 1080.0),
+            true,
+            None,
+        );
+        assert_eq!((u_right.display_idx, u_right.effective_layout, u_right.x), (0, "left_half", 0.0));
+
+        let u_left = compute_snap_for_window_on_visible_displays(
+            &dual_unsorted,
+            "left_half",
+            (0.0, 33.0, 756.0, 889.0),
+            true,
+            None,
+        );
+        assert_eq!((u_left.display_idx, u_left.effective_layout, u_left.x), (1, "right_half", -960.0));
+
+        // 3. Three monitors in a row (-1920..0, 0..1512, 1512..3432)
+        let triple = vec![
+            mk_disp(1512.0, 0.0, 1920.0, 1080.0),
+            mk_disp(0.0, 0.0, 1512.0, 982.0),
+            mk_disp(-1920.0, 0.0, 1920.0, 1080.0),
+        ];
+        assert_eq!(find_adjacent_horizontal_display(&triple, 2, true), Some(1));
+        assert_eq!(find_adjacent_horizontal_display(&triple, 1, true), Some(0));
+        assert_eq!(find_adjacent_horizontal_display(&triple, 0, true), None);
+        assert_eq!(find_adjacent_horizontal_display(&triple, 0, false), Some(1));
+        assert_eq!(find_adjacent_horizontal_display(&triple, 1, false), Some(2));
+        assert_eq!(find_adjacent_horizontal_display(&triple, 2, false), None);
+
+        // 4. Vertically stacked monitors do NOT jump horizontally
+        let stacked = vec![
+            mk_disp(0.0, 0.0, 1440.0, 900.0),
+            mk_disp(0.0, -1080.0, 1920.0, 1080.0),
+        ];
+        assert_eq!(find_adjacent_horizontal_display(&stacked, 0, true), None);
+        assert_eq!(find_adjacent_horizontal_display(&stacked, 0, false), None);
+        let st_r = compute_snap_for_window_on_visible_displays(
+            &stacked,
+            "right_half",
+            (720.0, 0.0, 720.0, 900.0),
+            true,
+            None,
+        );
+        assert_eq!((st_r.display_idx, st_r.effective_layout), (0, "right_half"));
+
+        // 5. Terminal cell-rounding tolerance (14px width, 20px height offset) still jumps
+        let term = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "right_half",
+            (720.0, 25.0, 706.0, 855.0),
+            true,
+            None,
+        );
+        assert_eq!((term.display_idx, term.effective_layout, term.x), (1, "left_half", 1440.0));
+
+        // 6. Min-width clamped app (900px wide on 1512px screen) jumps via last_snap if unmoved,
+        //    but does NOT jump after user moves it elsewhere
+        let clamped_rect = (612.0, 33.0, 900.0, 889.0);
+        let cl_jump = compute_snap_for_window_on_visible_displays(
+            &dual_unsorted,
+            "right_half",
+            clamped_rect,
+            true,
+            Some((0, "right_half", clamped_rect)),
+        );
+        // D0 is rightmost in dual_unsorted; test with dual_lr-like right neighbor
+        let dual_minw = vec![
+            mk_disp(0.0, 33.0, 1512.0, 889.0),
+            mk_disp(1512.0, 0.0, 1920.0, 1080.0),
+        ];
+        assert_eq!((cl_jump.display_idx, cl_jump.effective_layout), (0, "right_half"));
+        let cl_jump2 = compute_snap_for_window_on_visible_displays(
+            &dual_minw,
+            "right_half",
+            clamped_rect,
+            true,
+            Some((0, "right_half", clamped_rect)),
+        );
+        assert_eq!((cl_jump2.display_idx, cl_jump2.effective_layout, cl_jump2.x), (1, "left_half", 1512.0));
+        let cl_moved = compute_snap_for_window_on_visible_displays(
+            &dual_minw,
+            "right_half",
+            (100.0, 120.0, 900.0, 889.0),
+            true,
+            Some((0, "right_half", clamped_rect)),
+        );
+        assert_eq!((cl_moved.display_idx, cl_moved.effective_layout, cl_moved.x), (0, "right_half", 756.0));
+
+        // 7. allow_cross_display = false (mouse edge-snap drop) stays on current display
+        let no_cross = compute_snap_for_window_on_visible_displays(
+            &dual_lr,
+            "right_half",
+            (720.0, 25.0, 720.0, 875.0),
+            false,
+            None,
+        );
+        assert_eq!((no_cross.display_idx, no_cross.effective_layout, no_cross.x), (0, "right_half", 720.0));
+
+        // 8. Non-half layouts (maximize, two_thirds_left, top_right) snap to half on current display first
+        for non_half in [
+            (0.0, 25.0, 1440.0, 875.0),
+            (0.0, 25.0, 960.0, 875.0),
+            (720.0, 25.0, 720.0, 438.0),
+        ] {
+            let nh = compute_snap_for_window_on_visible_displays(
+                &dual_lr,
+                "right_half",
+                non_half,
+                true,
+                None,
+            );
+            assert_eq!((nh.display_idx, nh.effective_layout, nh.x), (0, "right_half", 720.0));
+        }
     }
 }

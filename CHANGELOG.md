@@ -2,6 +2,18 @@
 
 All notable changes to **Mac Omni Tool** (Apple Silicon `arm64`) are documented in this file.
 
+## [2.5.4] - 2026-12-29
+
+### Added & Improved
+- **Cross-Display Left/Right Window Snapping (`core-window`, `tiling.rs`, `macos_window.rs`)**:
+  - Pressing the `right_half` shortcut while a window is already snapped to the right half of a monitor now steps seamlessly to the left half of the adjacent monitor on the right (and pressing `left_half` at the left half steps back to the right half of the adjacent monitor on the left), clamping cleanly at physical outer monitor edges.
+  - Added spatial horizontal neighbor resolution (`find_adjacent_horizontal_display`) independent of `NSScreen.screens` ordering (supporting negative-X left external monitors, 3+ displays, and ignoring vertically stacked monitors).
+  - Added `WindowSnapResult`, `compute_snap_for_window_on_visible_displays`, and post-snap `LAST_SNAP_STATES` tracking (with Terminal cell-rounding tolerance and min-width clamp handling), scoped strictly to keyboard shortcuts so mouse edge-snap drops stay on the target display.
+  - Extended `snap_nswindow_directly` in `src/macos_window.rs` (`LAST_OWN_WINDOW_SNAP`, Cocoa ↔ CoreGraphics conversion) so `MacOmniTool`'s own window steps across displays identically.
+  - Added comprehensive unit test suite `test_cross_display_left_right_half_stepping` in `crates/core-window/src/lib.rs`.
+
+---
+
 ## [2.5.3] - 2026-12-22
 
 ### Fixed & Improved

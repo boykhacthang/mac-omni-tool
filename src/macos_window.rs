@@ -1512,6 +1512,9 @@ pub unsafe fn focus_and_elevate_macos_window(
 pub unsafe fn snap_nswindow_directly(window: &Window, layout: &str) {
     static LAST_OWN_WINDOW_FRAME: std::sync::OnceLock<std::sync::Mutex<Option<CocoaRect>>> =
         std::sync::OnceLock::new();
+    static LAST_OWN_WINDOW_SNAP: std::sync::OnceLock<
+        std::sync::Mutex<Option<(usize, String, (f64, f64, f64, f64))>>,
+    > = std::sync::OnceLock::new();
     let pool = objc_autoreleasePoolPush();
     let ns_win = get_ns_window(window);
     if !ns_win.is_null() {
@@ -1530,7 +1533,9 @@ pub unsafe fn snap_nswindow_directly(window: &Window, layout: &str) {
         let msg_at_idx: MsgAtIndex = std::mem::transmute(objc_msgSend as *const c_void);
 
         let frame_store = LAST_OWN_WINDOW_FRAME.get_or_init(|| std::sync::Mutex::new(None));
+        let snap_store = LAST_OWN_WINDOW_SNAP.get_or_init(|| std::sync::Mutex::new(None));
         if layout == "restore" {
+            *snap_store.lock().unwrap() = None;
             if let Some(prev) = frame_store.lock().unwrap().take() {
                 msg_set_frame(
                     ns_win,
@@ -1547,6 +1552,60 @@ pub unsafe fn snap_nswindow_directly(window: &Window, layout: &str) {
         if cur_frame.size.width > 100.0 && cur_frame.size.height > 100.0 {
             *frame_store.lock().unwrap() = Some(cur_frame);
         }
+
+        if (layout == "left_half" || layout == "right_half")
+            && !core_window::was_recent_window_drag_within_ms(250)
+        {
+            let primary_h = core_window::primary_display_height();
+            let cur_cg = (
+                cur_frame.origin.x,
+                primary_h - (cur_frame.origin.y + cur_frame.size.height),
+                cur_frame.size.width,
+                cur_frame.size.height,
+            );
+            let visible = core_window::get_all_display_visible_bounds();
+            let prev_snap = snap_store.lock().unwrap().clone();
+            let res = core_window::compute_snap_for_window_on_visible_displays(
+                &visible,
+                layout,
+                cur_cg,
+                true,
+                prev_snap.as_ref().map(|(i, l, r)| (*i, l.as_str(), *r)),
+            );
+            let target = CocoaRect {
+                origin: CocoaPoint {
+                    x: res.x,
+                    y: primary_h - (res.y + res.h),
+                },
+                size: CocoaSize {
+                    width: res.w,
+                    height: res.h,
+                },
+            };
+            msg_set_frame(
+                ns_win,
+                sel_registerName(c"setFrame:display:animate:".as_ptr()),
+                target,
+                true,
+                true,
+            );
+            let after = msg_rect(ns_win, sel_registerName(c"frame".as_ptr()));
+            let after_cg = (
+                after.origin.x,
+                primary_h - (after.origin.y + after.size.height),
+                after.size.width,
+                after.size.height,
+            );
+            *snap_store.lock().unwrap() = Some((
+                res.display_idx,
+                res.effective_layout.to_string(),
+                after_cg,
+            ));
+            objc_autoreleasePoolPop(pool);
+            return;
+        }
+
+        *snap_store.lock().unwrap() = None;
 
         let mut screen = msg0(ns_win, sel_registerName(c"screen".as_ptr()));
         let ns_screen_cls = objc_getClass(c"NSScreen".as_ptr());

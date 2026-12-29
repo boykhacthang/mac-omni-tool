@@ -24,11 +24,17 @@ use std::sync::{Mutex, OnceLock};
 static OWN_WINDOW_SNAP_CB: OnceLock<Mutex<Option<Box<dyn Fn(&str) + Send + Sync>>>> =
     OnceLock::new();
 static LAST_WINDOW_FRAMES: OnceLock<Mutex<HashMap<i32, (f64, f64, f64, f64)>>> = OnceLock::new();
+static LAST_SNAP_STATES: OnceLock<Mutex<HashMap<i32, (usize, String, (f64, f64, f64, f64))>>> =
+    OnceLock::new();
 static DRAG_START_WIN: OnceLock<Mutex<Option<(u64, u32, i32, f64, f64, f64, f64)>>> = OnceLock::new();
 static CONSUMED_DRAG_SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn last_window_frames() -> &'static Mutex<HashMap<i32, (f64, f64, f64, f64)>> {
     LAST_WINDOW_FRAMES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn last_snap_states() -> &'static Mutex<HashMap<i32, (usize, String, (f64, f64, f64, f64))>> {
+    LAST_SNAP_STATES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn drag_start_win_lock() -> &'static Mutex<Option<(u64, u32, i32, f64, f64, f64, f64)>> {
@@ -273,6 +279,302 @@ pub fn get_all_display_visible_bounds() -> Vec<CGRect> {
         .collect()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowSnapResult {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub display_idx: usize,
+    pub effective_layout: &'static str,
+}
+
+fn normalize_layout_name(layout: &str) -> &'static str {
+    match layout {
+        "left_half" => "left_half",
+        "right_half" => "right_half",
+        "top_half" => "top_half",
+        "bottom_half" => "bottom_half",
+        "top_left" => "top_left",
+        "top_right" => "top_right",
+        "bottom_left" => "bottom_left",
+        "bottom_right" => "bottom_right",
+        "two_thirds_left" | "first_two_thirds" => "two_thirds_left",
+        "one_third_right" | "last_third" => "one_third_right",
+        "first_third" => "first_third",
+        "center_third" => "center_third",
+        "last_two_thirds" => "last_two_thirds",
+        "center" => "center",
+        "next_display" => "next_display",
+        _ => "maximize",
+    }
+}
+
+fn compute_layout_rect_on_visible_screen(screen: CGRect, layout: &str) -> (f64, f64, f64, f64) {
+    let sx = screen.origin.x;
+    let sy = screen.origin.y;
+    let sw = screen.size.width;
+    let sh = screen.size.height.max(200.0);
+
+    match normalize_layout_name(layout) {
+        "left_half" => (sx, sy, (sw / 2.0).round(), sh),
+        "right_half" => (
+            sx + (sw / 2.0).round(),
+            sy,
+            sw - (sw / 2.0).round(),
+            sh,
+        ),
+        "top_half" => (sx, sy, sw, (sh / 2.0).round()),
+        "bottom_half" => (
+            sx,
+            sy + (sh / 2.0).round(),
+            sw,
+            sh - (sh / 2.0).round(),
+        ),
+        "top_left" => (sx, sy, (sw / 2.0).round(), (sh / 2.0).round()),
+        "top_right" => (
+            sx + (sw / 2.0).round(),
+            sy,
+            sw - (sw / 2.0).round(),
+            (sh / 2.0).round(),
+        ),
+        "bottom_left" => (
+            sx,
+            sy + (sh / 2.0).round(),
+            (sw / 2.0).round(),
+            sh - (sh / 2.0).round(),
+        ),
+        "bottom_right" => (
+            sx + (sw / 2.0).round(),
+            sy + (sh / 2.0).round(),
+            sw - (sw / 2.0).round(),
+            sh - (sh / 2.0).round(),
+        ),
+        "two_thirds_left" => (sx, sy, (sw * 2.0 / 3.0).round(), sh),
+        "one_third_right" => (
+            sx + (sw * 2.0 / 3.0).round(),
+            sy,
+            sw - (sw * 2.0 / 3.0).round(),
+            sh,
+        ),
+        "first_third" => (sx, sy, (sw / 3.0).round(), sh),
+        "center_third" => (sx + (sw / 3.0).round(), sy, (sw / 3.0).round(), sh),
+        "last_two_thirds" => (
+            sx + (sw / 3.0).round(),
+            sy,
+            sw - (sw / 3.0).round(),
+            sh,
+        ),
+        "center" => {
+            let cw = (sw * 0.75).round();
+            let ch = sh;
+            (sx + ((sw - cw) / 2.0).round(), sy, cw, ch)
+        }
+        "maximize" | "next_display" | _ => (sx, sy, sw, sh),
+    }
+}
+
+fn find_visible_display_index(visible_displays: &[CGRect], x: f64, y: f64) -> usize {
+    visible_displays
+        .iter()
+        .position(|d| {
+            x >= d.origin.x
+                && x < d.origin.x + d.size.width
+                && y >= d.origin.y
+                && y < d.origin.y + d.size.height
+        })
+        .unwrap_or_else(|| {
+            // Closest display horizontally/vertically when cursor is in Menu Bar / Dock margin
+            visible_displays
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| {
+                    let da = (x - (a.origin.x + a.size.width * 0.5))
+                        .hypot(y - (a.origin.y + a.size.height * 0.5));
+                    let db = (x - (b.origin.x + b.size.width * 0.5))
+                        .hypot(y - (b.origin.y + b.size.height * 0.5));
+                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .map(|(i, _)| i)
+                .unwrap_or(0)
+        })
+}
+
+/// Find the nearest horizontally adjacent display relative to `cur_idx` in CG coordinates.
+/// Prefers vertically overlapping neighbors and never matches vertically stacked displays.
+pub fn find_adjacent_horizontal_display(
+    displays: &[CGRect],
+    cur_idx: usize,
+    dir_right: bool,
+) -> Option<usize> {
+    let cur = *displays.get(cur_idx)?;
+    let cur_left = cur.origin.x;
+    let cur_right = cur.origin.x + cur.size.width;
+    let cur_top = cur.origin.y;
+    let cur_bottom = cur.origin.y + cur.size.height;
+    let cur_cy = cur.origin.y + cur.size.height * 0.5;
+
+    let mut best: Option<(usize, (u8, f64, f64))> = None;
+    for (i, d) in displays.iter().enumerate() {
+        if i == cur_idx {
+            continue;
+        }
+        let d_left = d.origin.x;
+        let d_right = d.origin.x + d.size.width;
+        let h_dist = if dir_right {
+            if d_left < cur_right - 16.0 {
+                continue;
+            }
+            (d_left - cur_right).max(0.0)
+        } else {
+            if d_right > cur_left + 16.0 {
+                continue;
+            }
+            (cur_left - d_right).max(0.0)
+        };
+        let d_top = d.origin.y;
+        let d_bottom = d.origin.y + d.size.height;
+        let v_overlap = (cur_bottom.min(d_bottom) - cur_top.max(d_top)).max(0.0);
+        let v_dist = ((d_top + d.size.height * 0.5) - cur_cy).abs();
+        let score = (if v_overlap > 0.0 { 0u8 } else { 1u8 }, h_dist, v_dist);
+        let is_better = match best {
+            None => true,
+            Some((_, bs)) => {
+                score.0 < bs.0
+                    || (score.0 == bs.0
+                        && (score.1 < bs.1
+                            || (score.1 == bs.1 && score.2 < bs.2)))
+            }
+        };
+        if is_better {
+            best = Some((i, score));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+fn rects_approx_equal(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64), tol: f64) -> bool {
+    (a.0 - b.0).abs() <= tol
+        && (a.1 - b.1).abs() <= tol
+        && (a.2 - b.2).abs() <= tol
+        && (a.3 - b.3).abs() <= tol
+}
+
+fn is_rect_at_half(cur: (f64, f64, f64, f64), screen: CGRect, side: &str) -> bool {
+    let (cx, cy, cw, ch) = cur;
+    let sx = screen.origin.x;
+    let sy = screen.origin.y;
+    let sw = screen.size.width;
+    let sh = screen.size.height.max(200.0);
+    let half_w = (sw / 2.0).round();
+
+    if (cy - sy).abs() > 24.0 || (ch - sh).abs() > 48.0 {
+        return false;
+    }
+
+    match side {
+        "left_half" => (cx - sx).abs() <= 24.0 && (cw - half_w).abs() <= 48.0,
+        "right_half" => {
+            let exp_x = sx + half_w;
+            let exp_w = sw - half_w;
+            let scr_right = sx + sw;
+            ((cx + cw) - scr_right).abs() <= 24.0
+                && (cx - exp_x).abs() <= 48.0
+                && (cw - exp_w).abs() <= 48.0
+        }
+        _ => false,
+    }
+}
+
+/// Compute target snap rect + target display index + effective layout for `cur_window`.
+/// When `allow_cross_display` is `true`, pressing `right_half` while already at the right half
+/// steps to `left_half` of the adjacent display on the right (and symmetrically for `left_half`).
+pub fn compute_snap_for_window_on_visible_displays(
+    visible_displays: &[CGRect],
+    layout: &str,
+    cur_window: (f64, f64, f64, f64),
+    allow_cross_display: bool,
+    last_snap: Option<(usize, &str, (f64, f64, f64, f64))>,
+) -> WindowSnapResult {
+    let fallback = CGRect {
+        origin: CGPoint { x: 0.0, y: 25.0 },
+        size: CGSize {
+            width: 1440.0,
+            height: 875.0,
+        },
+    };
+    if visible_displays.is_empty() {
+        return compute_snap_for_window_on_visible_displays(
+            &[fallback],
+            layout,
+            cur_window,
+            allow_cross_display,
+            last_snap,
+        );
+    }
+
+    let cur_idx = match last_snap {
+        Some((ls_idx, _, ls_rect))
+            if ls_idx < visible_displays.len() && rects_approx_equal(cur_window, ls_rect, 16.0) =>
+        {
+            ls_idx
+        }
+        _ => find_visible_display_index(
+            visible_displays,
+            cur_window.0 + cur_window.2 * 0.5,
+            cur_window.1 + cur_window.3 * 0.5,
+        ),
+    };
+
+    let mut target_idx = cur_idx;
+    let mut eff = normalize_layout_name(layout);
+
+    if eff == "next_display" && visible_displays.len() > 1 {
+        target_idx = (cur_idx + 1) % visible_displays.len();
+    } else if allow_cross_display && visible_displays.len() > 1 {
+        if eff == "right_half" {
+            let already = is_rect_at_half(cur_window, visible_displays[cur_idx], "right_half")
+                || last_snap
+                    .map(|(i, l, r)| {
+                        i == cur_idx && l == "right_half" && rects_approx_equal(cur_window, r, 16.0)
+                    })
+                    .unwrap_or(false);
+            if already {
+                if let Some(adj) = find_adjacent_horizontal_display(visible_displays, cur_idx, true)
+                {
+                    target_idx = adj;
+                    eff = "left_half";
+                }
+            }
+        } else if eff == "left_half" {
+            let already = is_rect_at_half(cur_window, visible_displays[cur_idx], "left_half")
+                || last_snap
+                    .map(|(i, l, r)| {
+                        i == cur_idx && l == "left_half" && rects_approx_equal(cur_window, r, 16.0)
+                    })
+                    .unwrap_or(false);
+            if already {
+                if let Some(adj) =
+                    find_adjacent_horizontal_display(visible_displays, cur_idx, false)
+                {
+                    target_idx = adj;
+                    eff = "right_half";
+                }
+            }
+        }
+    }
+
+    let (x, y, w, h) = compute_layout_rect_on_visible_screen(visible_displays[target_idx], eff);
+    WindowSnapResult {
+        x,
+        y,
+        w,
+        h,
+        display_idx: target_idx,
+        effective_layout: eff,
+    }
+}
+
 /// Pure function that computes `(nx, ny, nw, nh)` using already-usable `visibleFrame` rects
 /// (no extra `menu_bar_h` subtraction).
 pub fn compute_snap_rect_for_visible_displays(
@@ -292,98 +594,13 @@ pub fn compute_snap_rect_for_visible_displays(
         return compute_snap_rect_for_visible_displays(&[fallback], layout, cur_x, cur_y);
     }
 
-    let mut disp_idx = visible_displays
-        .iter()
-        .position(|d| {
-            cur_x >= d.origin.x
-                && cur_x < d.origin.x + d.size.width
-                && cur_y >= d.origin.y
-                && cur_y < d.origin.y + d.size.height
-        })
-        .unwrap_or_else(|| {
-            // Closest display horizontally/vertically when cursor is in Menu Bar / Dock margin
-            visible_displays
-                .iter()
-                .enumerate()
-                .min_by(|(_, a), (_, b)| {
-                    let da = (cur_x - (a.origin.x + a.size.width * 0.5)).hypot(
-                        cur_y - (a.origin.y + a.size.height * 0.5),
-                    );
-                    let db = (cur_x - (b.origin.x + b.size.width * 0.5)).hypot(
-                        cur_y - (b.origin.y + b.size.height * 0.5),
-                    );
-                    da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(i, _)| i)
-                .unwrap_or(0)
-        });
+    let mut disp_idx = find_visible_display_index(visible_displays, cur_x, cur_y);
 
     if layout == "next_display" && visible_displays.len() > 1 {
         disp_idx = (disp_idx + 1) % visible_displays.len();
     }
 
-    let screen = visible_displays[disp_idx];
-    let sx = screen.origin.x;
-    let sy = screen.origin.y;
-    let sw = screen.size.width;
-    let sh = screen.size.height.max(200.0);
-
-    match layout {
-        "left_half" => (sx, sy, (sw / 2.0).round(), sh),
-        "right_half" => (
-            sx + (sw / 2.0).round(),
-            sy,
-            (sw - (sw / 2.0).round()),
-            sh,
-        ),
-        "top_half" => (sx, sy, sw, (sh / 2.0).round()),
-        "bottom_half" => (
-            sx,
-            sy + (sh / 2.0).round(),
-            sw,
-            (sh - (sh / 2.0).round()),
-        ),
-        "top_left" => (sx, sy, (sw / 2.0).round(), (sh / 2.0).round()),
-        "top_right" => (
-            sx + (sw / 2.0).round(),
-            sy,
-            (sw - (sw / 2.0).round()),
-            (sh / 2.0).round(),
-        ),
-        "bottom_left" => (
-            sx,
-            sy + (sh / 2.0).round(),
-            (sw / 2.0).round(),
-            (sh - (sh / 2.0).round()),
-        ),
-        "bottom_right" => (
-            sx + (sw / 2.0).round(),
-            sy + (sh / 2.0).round(),
-            (sw - (sw / 2.0).round()),
-            (sh - (sh / 2.0).round()),
-        ),
-        "two_thirds_left" | "first_two_thirds" => (sx, sy, (sw * 2.0 / 3.0).round(), sh),
-        "one_third_right" | "last_third" => (
-            sx + (sw * 2.0 / 3.0).round(),
-            sy,
-            (sw - (sw * 2.0 / 3.0).round()),
-            sh,
-        ),
-        "first_third" => (sx, sy, (sw / 3.0).round(), sh),
-        "center_third" => (sx + (sw / 3.0).round(), sy, (sw / 3.0).round(), sh),
-        "last_two_thirds" => (
-            sx + (sw / 3.0).round(),
-            sy,
-            (sw - (sw / 3.0).round()),
-            sh,
-        ),
-        "center" => {
-            let cw = (sw * 0.75).round();
-            let ch = sh;
-            (sx + ((sw - cw) / 2.0).round(), sy, cw, ch)
-        }
-        "maximize" | "next_display" | _ => (sx, sy, sw, sh),
-    }
+    compute_layout_rect_on_visible_screen(visible_displays[disp_idx], layout)
 }
 
 fn find_display_index_for_point(displays: &[CGRect], x: f64, y: f64) -> Option<usize> {
@@ -760,9 +977,9 @@ pub fn snap_window_for_pid_at(
             CFRelease(cur_size_val);
         }
 
-        let (ref_x, ref_y) = target_point.unwrap_or((cur_pt.x + cur_sz.width / 2.0, cur_pt.y + cur_sz.height / 2.0));
-
+        let mut snap_meta: Option<(usize, &'static str)> = None;
         let (nx, ny, nw, nh) = if layout == "restore" {
+            last_snap_states().lock().unwrap().remove(&front_pid);
             let prev = last_window_frames().lock().unwrap().remove(&front_pid);
             let Some(rect) = prev else {
                 CFRelease(attr_pos);
@@ -777,7 +994,25 @@ pub fn snap_window_for_pid_at(
                 .lock()
                 .unwrap()
                 .insert(front_pid, (cur_pt.x, cur_pt.y, cur_sz.width, cur_sz.height));
-            compute_snap_rect(layout, ref_x, ref_y)
+            let visible = get_all_display_visible_bounds();
+            if let Some((tx, ty)) = target_point {
+                let disp_idx = find_visible_display_index(&visible, tx, ty);
+                let eff = normalize_layout_name(layout);
+                let rect = compute_layout_rect_on_visible_screen(visible[disp_idx], eff);
+                snap_meta = Some((disp_idx, eff));
+                rect
+            } else {
+                let prev_snap = last_snap_states().lock().unwrap().get(&front_pid).cloned();
+                let res = compute_snap_for_window_on_visible_displays(
+                    &visible,
+                    layout,
+                    (cur_pt.x, cur_pt.y, cur_sz.width, cur_sz.height),
+                    true,
+                    prev_snap.as_ref().map(|(i, l, r)| (*i, l.as_str(), *r)),
+                );
+                snap_meta = Some((res.display_idx, res.effective_layout));
+                (res.x, res.y, res.w, res.h)
+            }
         };
 
         // Temporarily disable AXEnhancedUserInterface if set (prevents Electron/Chrome animated resize lag/blocks)
@@ -823,10 +1058,49 @@ pub fn snap_window_for_pid_at(
             -1
         };
 
+        let effective_label = snap_meta.map(|(_, e)| e).unwrap_or(layout);
+        if let Some((target_disp_idx, eff_layout)) = snap_meta {
+            let mut after_pos_val: CFTypeRef = std::ptr::null();
+            let mut after_size_val: CFTypeRef = std::ptr::null();
+            let mut after_pt = CGPoint { x: nx, y: ny };
+            let mut after_sz = CGSize {
+                width: nw,
+                height: nh,
+            };
+            if AXUIElementCopyAttributeValue(focused_win, attr_pos, &mut after_pos_val) == 0
+                && !after_pos_val.is_null()
+            {
+                let _ = AXValueGetValue(
+                    after_pos_val,
+                    K_AX_VALUE_CGPOINT_TYPE,
+                    &mut after_pt as *mut _ as *mut c_void,
+                );
+                CFRelease(after_pos_val);
+            }
+            if AXUIElementCopyAttributeValue(focused_win, attr_size, &mut after_size_val) == 0
+                && !after_size_val.is_null()
+            {
+                let _ = AXValueGetValue(
+                    after_size_val,
+                    K_AX_VALUE_CGSIZE_TYPE,
+                    &mut after_sz as *mut _ as *mut c_void,
+                );
+                CFRelease(after_size_val);
+            }
+            last_snap_states().lock().unwrap().insert(
+                front_pid,
+                (
+                    target_disp_idx,
+                    eff_layout.to_string(),
+                    (after_pt.x, after_pt.y, after_sz.width, after_sz.height),
+                ),
+            );
+        }
+
         if debug_edge_snap_enabled() {
             eprintln!(
-                "[EDGE_SNAP][AX] pid={} layout={} target=({:.1},{:.1},{:.1},{:.1}) err=(p1={}, s1={}, p2={}, s2={}) enh={}",
-                front_pid, layout, nx, ny, nw, nh, e_pos1, e_sz1, e_pos2, e_sz2, restore_enh
+                "[EDGE_SNAP][AX] pid={} layout={} eff={} target=({:.1},{:.1},{:.1},{:.1}) err=(p1={}, s1={}, p2={}, s2={}) enh={}",
+                front_pid, layout, effective_label, nx, ny, nw, nh, e_pos1, e_sz1, e_pos2, e_sz2, restore_enh
             );
         }
 
@@ -849,7 +1123,7 @@ pub fn snap_window_for_pid_at(
 
         Ok(format!(
             "Đã áp dụng bố cục '{}' ({}x{} tại {},{})",
-            layout, nw as i32, nh as i32, nx as i32, ny as i32
+            effective_label, nw as i32, nh as i32, nx as i32, ny as i32
         ))
     }
 }
